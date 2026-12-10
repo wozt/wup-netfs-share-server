@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=NetFS Share
+Comment=Share a folder with your Wii U GamePad over the network
+Exec=netfs-share
+Icon=netfs-share
+StartupWMClass=netfs-share
+Terminal=false
+Categories=Network;FileTransfer;
+Keywords=netfs;wiiu;gamepad;share;network;

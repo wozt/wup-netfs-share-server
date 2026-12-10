@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- NetFS Share: folder + two-node share glyph, flat, square corners -->
+  <rect width="256" height="256" fill="#2b2b33"/>
+  <!-- folder body -->
+  <path d="M32 72 h56 l14 16 h122 v128 a8 8 0 0 1 -8 8 H40 a8 8 0 0 1 -8 -8 V72 z"
+        fill="#f0b429"/>
+  <path d="M32 88 h184 v112 a8 8 0 0 1 -8 8 H40 a8 8 0 0 1 -8 -8 V88 z"
+        fill="#ffc94d"/>
+  <!-- share nodes: PC (left) and GamePad (right) -->
+  <rect x="52" y="112" width="52" height="34" rx="3" fill="#3a3a44"/>
+  <rect x="58" y="118" width="40" height="22" rx="1" fill="#7fd4ff"/>
+  <rect x="152" y="100" width="52" height="46" rx="10" fill="#3a3a44"/>
+  <circle cx="164" cy="114" r="4" fill="#7CFC00"/>
+  <circle cx="178" cy="114" r="4" fill="#FF4040"/>
+  <circle cx="192" cy="114" r="4" fill="#FFD700"/>
+  <rect x="160" y="124" width="36" height="14" rx="3" fill="#9aa0a6"/>
+  <!-- link arcs -->
+  <path d="M104 122 q24 -18 48 0" stroke="#e8e8ee" stroke-width="6"
+        fill="none" stroke-linecap="round"/>
+  <path d="M104 140 q24 18 48 0" stroke="#e8e8ee" stroke-width="6"
+        fill="none" stroke-linecap="round"/>
+  <circle cx="104" cy="131" r="6" fill="#e8e8ee"/>
+  <circle cx="152" cy="131" r="6" fill="#e8e8ee"/>
+</svg>

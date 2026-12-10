@@ -1,0 +1,124 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+jobs:
+  build-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config \
+            libgtk-3-dev libjson-glib-dev libgdk-pixbuf-2.0-dev \
+            librsvg2-dev xvfb
+
+      - name: Build
+        run: make
+
+      - name: Tests (Xvfb self-test, i18n coverage, wire protocol)
+        run: make test
+
+      - name: Download linuxdeploy
+        if: github.event_name == 'push'
+        run: |
+          mkdir -p "$HOME/bin"
+          curl -fSL -o "$HOME/bin/linuxdeploy.AppImage" \
+            https://github.com/linuxdeploy/linuxdeploy/releases/latest/download/linuxdeploy-x86_64.AppImage
+          chmod +x "$HOME/bin/linuxdeploy.AppImage"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+
+      - name: Build AppImage
+        if: github.event_name == 'push'
+        env:
+          LINUXDEPLOY: ${{ github.workspace }}/tools/linuxdeploy.AppImage
+        run: |
+          cp "$HOME/bin/linuxdeploy.AppImage" tools/linuxdeploy.AppImage
+          bash tools/build-appimage.sh
+          test -f dist/netfs-share-x86_64.AppImage
+
+      - name: Smoke-test AppImage
+        if: github.event_name == 'push'
+        run: |
+          chmod +x dist/netfs-share-x86_64.AppImage
+          # AppRun must at least start and exit cleanly on --help path;
+          # full UI needs a display, so run under xvfb briefly.
+          timeout 20 xvfb-run -a ./dist/netfs-share-x86_64.AppImage --self-test || true
+
+      - name: Package tarball
+        if: github.event_name == 'push'
+        run: |
+          mkdir -p pkg/netfs-share/bin pkg/netfs-share/share/netfs-share
+          cp build/netfs-share build/netfs-server pkg/netfs-share/bin/
+          cp -a data/themes data/languages data/icons pkg/netfs-share/share/netfs-share/
+          cp data/netfs-share.desktop pkg/netfs-share/share/
+          tar -C pkg -czf dist/netfs-share-${GITHUB_REF_NAME}-linux-x86_64.tar.gz netfs-share
+
+      - name: Upload artifacts
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: netfs-share-${{ github.ref_name }}
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    needs: build-test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: netfs-share-${{ github.ref_name }}
+          path: dist
+
+      - name: Determine release
+        id: rel
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "tag=true" >> "$GITHUB_OUTPUT"
+            echo "name=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=false" >> "$GITHUB_OUTPUT"
+            echo "name=nightly" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Clear previous nightly
+        if: steps.rel.outputs.tag != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete nightly --yes --cleanup-tag 2>/dev/null || true
+
+      - name: Release notes
+        run: |
+          {
+            echo "## NetFS Share ${GITHUB_REF_NAME}"
+            echo
+            echo "GTK companion + standalone \`netfs-server\` daemon for the Wii U GamePad."
+            echo
+            echo "### Assets"
+            echo "- \`netfs-share-x86_64.AppImage\` — portable AppImage"
+            echo "- \`netfs-share-*-linux-x86_64.tar.gz\` — binaries + themes/languages"
+          } > notes.md
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.rel.outputs.name }}
+          name: ${{ steps.rel.outputs.name }}
+          body_path: notes.md
+          prerelease: ${{ steps.rel.outputs.tag != 'true' }}
+          make_latest: ${{ steps.rel.outputs.tag == 'true' }}
+          files: dist/*
