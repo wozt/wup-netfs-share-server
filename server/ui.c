@@ -855,7 +855,18 @@ static void grid_add(App *app, GtkWidget *grid, int row, const char *label,
     gtk_widget_set_tooltip_text(l, wozt_ui_tr(app->std, label));
     gtk_grid_attach(GTK_GRID(grid), l, 0, row, 1, 1);
     gtk_widget_set_halign(widget, GTK_ALIGN_FILL);
+    /* the grid column only expands when its child asks for it: without
+     * hexpand the entries stayed at their natural (narrow) width */
+    gtk_widget_set_hexpand(widget, TRUE);
     gtk_grid_attach(GTK_GRID(grid), widget, 1, row, 1, 1);
+}
+
+/* Long values (LAN address, byte counts, error messages) must not force an
+ * excessive minimum width on the Server panel: single-line + ellipsis. */
+static void ellipsize_value(GtkWidget *l)
+{
+    gtk_label_set_single_line_mode(GTK_LABEL(l), TRUE);
+    gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
 }
 
 static int widget_pref_width(GtkWidget *w)
@@ -985,9 +996,8 @@ GtkWidget *ui_build_window(App *app)
     gtk_widget_set_margin_top(app->dashboard, 5);
     gtk_widget_set_margin_bottom(app->dashboard, 5);
     gtk_container_add(GTK_CONTAINER(scroll), app->dashboard);
-    g_signal_connect_after(app->dashboard, "size-allocate",
-                           G_CALLBACK(wozt_dashboard_allocate_height),
-                           NULL);
+    /* no custom size-allocate handler: GTK's own vexpand distribution gives
+     * the surplus to files_line only; row1 keeps its natural height. */
 
     /* row 1: Share + Server inside one re-orientable box */
     app->row1 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -996,8 +1006,12 @@ GtkWidget *ui_build_window(App *app)
     app->frame_share = make_frame(app, "Share", "folder-symbolic", &g1, NULL);
     app->frame_server =
         make_frame(app, "Server", "network-server-symbolic", &g2, NULL);
-    gtk_box_pack_start(GTK_BOX(app->row1), app->frame_share, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(app->row1), app->frame_server, FALSE, FALSE, 0);
+    /* expand+fill in the pack call is what GtkBox actually honours for
+     * main-axis growth; both frames share the surplus equally so the split
+     * adapts to content/translations (no dead zone right of Server) */
+    gtk_box_pack_start(GTK_BOX(app->row1), app->frame_share, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(app->row1), app->frame_server, TRUE, TRUE, 0);
+    app->side_by_side = TRUE;   /* row1 starts horizontal; reflow flips it */
 
     /* Share grid */
     GtkWidget *folder_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
@@ -1046,8 +1060,10 @@ GtkWidget *ui_build_window(App *app)
     GtkWidget *state_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
     app->server_state =
         gtk_label_new(wozt_ui_tr(app->std, "Stopped"));
+    ellipsize_value(app->server_state);
     gtk_box_pack_start(GTK_BOX(state_row), app->server_state, FALSE, FALSE, 0);
     app->server_addr = gtk_label_new("—");
+    ellipsize_value(app->server_addr);
     gtk_style_context_add_class(gtk_widget_get_style_context(app->server_addr),
                                 "wozt-muted");
     gtk_box_pack_end(GTK_BOX(state_row), app->server_addr, FALSE, FALSE, 0);
@@ -1055,6 +1071,7 @@ GtkWidget *ui_build_window(App *app)
 
     GtkWidget *cli_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
     app->server_clients = gtk_label_new("—");
+    ellipsize_value(app->server_clients);
     gtk_box_pack_start(GTK_BOX(cli_row), app->server_clients, FALSE, FALSE, 0);
     GtkWidget *cli_lab = gtk_label_new(wozt_ui_tr(app->std, "clients"));
     gtk_style_context_add_class(gtk_widget_get_style_context(cli_lab),
@@ -1064,6 +1081,7 @@ GtkWidget *ui_build_window(App *app)
 
     GtkWidget *xf_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
     app->server_xfer = gtk_label_new("—");
+    ellipsize_value(app->server_xfer);
     gtk_box_pack_start(GTK_BOX(xf_row), app->server_xfer, FALSE, FALSE, 0);
     GtkWidget *xf_lab = gtk_label_new(wozt_ui_tr(app->std, "transferred"));
     gtk_style_context_add_class(gtk_widget_get_style_context(xf_lab),
@@ -1077,8 +1095,10 @@ GtkWidget *ui_build_window(App *app)
         make_frame(app, "Files", "folder-documents-symbolic", &g3,
                    &files_box);
     app->files_line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_hexpand(app->files_line, TRUE);
+    gtk_widget_set_vexpand(app->files_line, TRUE);
     gtk_box_pack_start(GTK_BOX(app->dashboard), app->files_line,
-                       FALSE, FALSE, 0);
+                       TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(app->files_line), app->frame_files,
                        TRUE, TRUE, 0);
 
@@ -1176,15 +1196,179 @@ void ui_reflow(App *app, int width)
     int avail = MAX(1, width - 30);
     int a = widget_pref_width(app->frame_share);
     int b = widget_pref_width(app->frame_server);
-    gboolean side = avail >= a + b + 12;
+    int need = a + b + 12;
+    /* hysteresis: switch to stacked only 10px below the need, back to
+     * side-by-side only 10px above it — a resize hovering on the boundary
+     * cannot oscillate the orientation */
+    gboolean side = app->side_by_side ? (avail >= need - 10)
+                                    : (avail >= need + 10);
     if (side == app->side_by_side) return;
     app->side_by_side = side;
 
     gtk_orientable_set_orientation(GTK_ORIENTABLE(app->row1),
         side ? GTK_ORIENTATION_HORIZONTAL : GTK_ORIENTATION_VERTICAL);
     gtk_box_set_spacing(GTK_BOX(app->row1), side ? 6 : 5);
-    gtk_widget_set_hexpand(app->frame_share, side ? FALSE : TRUE);
-    gtk_widget_set_hexpand(app->frame_server, TRUE);
-    gtk_widget_set_hexpand(app->frame_share, side ? FALSE : TRUE);
+    /* expand only along the row's main axis: side-by-side the two frames
+     * split the width; stacked they must keep their natural height and
+     * only fill the width (fill stays TRUE for the cross axis) */
+    gtk_box_set_child_packing(GTK_BOX(app->row1), app->frame_share,
+                              side, TRUE, 0, GTK_PACK_START);
+    gtk_box_set_child_packing(GTK_BOX(app->row1), app->frame_server,
+                              side, TRUE, 0, GTK_PACK_START);
     gtk_widget_show_all(app->dashboard);
+}
+
+/* ---- layout self-test ----------------------------------------------------
+ * CI geometry assertions: resizes the window through a matrix of sizes and
+ * languages, then checks the GTK allocations — top panels must keep their
+ * natural height, the explorer must absorb the vertical surplus, and the
+ * Share/Server split must fill the width without dead zones. */
+
+typedef struct {
+    int w, h;
+    const char *lang;
+} LayoutCase;
+
+static const LayoutCase layout_cases[] = {
+    {560, 420, "en"}, {880, 640, "en"}, {880, 1040, "en"},
+    {1280, 720, "en"}, {1920, 1080, "en"},
+    {880, 640, "fr"}, {880, 640, "de"},
+};
+
+static int lt_idx, lt_phase;
+static int lt_share_h_640 = -1, lt_files_h_640 = -1, lt_share_h_1040 = -1;
+
+static void lt_check(App *app, gboolean ok, const char *what)
+{
+    if (ok) return;
+    ++app->self_test_failures;
+    printf("LAYOUT FAIL %s\n", what);
+}
+
+static gboolean layout_tick(gpointer data)
+{
+    App *app = data;
+    if (lt_idx >= (int)G_N_ELEMENTS(layout_cases)) {
+        printf("LAYOUT-SELFTEST failures=%d\n", app->self_test_failures);
+        gtk_main_quit();
+        return G_SOURCE_REMOVE;
+    }
+    const LayoutCase *c = &layout_cases[lt_idx];
+    if (lt_phase == 0) {
+        if (c->lang && g_strcmp0(c->lang,
+                wozt_ui_standard_language_id(app->std)))
+            wozt_ui_standard_apply_language(app->std, c->lang, app->window);
+        gtk_window_resize(GTK_WINDOW(app->window), c->w, c->h);
+        gtk_widget_queue_resize(app->window);
+        lt_phase = 1;
+        return G_SOURCE_CONTINUE;
+    }
+    lt_phase = 0;
+    const int idx = lt_idx++;
+
+    GtkAllocation wa, da, ra, sa, ta, la, fa;
+    gtk_widget_get_allocation(app->window, &wa);
+    gtk_widget_get_allocation(app->dashboard, &da);
+    gtk_widget_get_allocation(app->row1, &ra);
+    gtk_widget_get_allocation(app->frame_share, &sa);
+    gtk_widget_get_allocation(app->frame_server, &ta);
+    gtk_widget_get_allocation(app->files_line, &la);
+    gtk_widget_get_allocation(app->frame_files, &fa);
+    GtkWidget *footer = gtk_widget_get_parent(app->info_label);
+    GtkAllocation foot;
+    gtk_widget_get_allocation(footer, &foot);
+    int fx = 0, fy = 0;
+    gtk_widget_translate_coordinates(footer, app->window,
+                                     0, foot.height, &fx, &fy);
+
+    gboolean horiz =
+        gtk_orientable_get_orientation(GTK_ORIENTABLE(app->row1)) ==
+        GTK_ORIENTATION_HORIZONTAL;
+    printf("LAYOUT %dx%d %s orient=%c hexp_s=%d hexp_t=%d vexp_f=%d "
+           "dash=%dx%d row1=%dx%d@%d,%d "
+           "share=%dx%d@%d,%d "
+           "server=%dx%d@%d,%d files=%dx%d@%d,%d win=%dx%d\n",
+           c->w, c->h, c->lang, horiz ? 'H' : 'V',
+           gtk_widget_get_hexpand(app->frame_share),
+           gtk_widget_get_hexpand(app->frame_server),
+           gtk_widget_get_vexpand(app->files_line),
+           da.width, da.height, ra.width, ra.height, ra.x, ra.y,
+           sa.width, sa.height, sa.x, sa.y,
+           ta.width, ta.height, ta.x, ta.y,
+           la.width, la.height, la.x, la.y,
+           wa.width, wa.height);
+
+    char what[160];
+
+    /* window reached the requested size */
+    snprintf(what, sizeof what, "%dx%d %s: window size %dx%d",
+             c->w, c->h, c->lang, wa.width, wa.height);
+    lt_check(app, abs(wa.width - c->w) <= 2 && abs(wa.height - c->h) <= 2,
+             what);
+
+    /* top panels keep a sane natural height (regression: they used to
+     * swallow ~160px each of vertical surplus) */
+    snprintf(what, sizeof what, "%dx%d %s: share height %d",
+             c->w, c->h, c->lang, sa.height);
+    lt_check(app, sa.height > 40 && sa.height <= 180, what);
+    snprintf(what, sizeof what, "%dx%d %s: server height %d",
+             c->w, c->h, c->lang, ta.height);
+    lt_check(app, ta.height > 40 && ta.height <= 180, what);
+
+    /* no overlap between the two top panels */
+    if (horiz) {
+        lt_check(app, ta.x >= sa.x + sa.width - 1,
+                 "side-by-side panels overlap");
+        /* Server must reach the right edge: no dead zone */
+        snprintf(what, sizeof what, "%dx%d %s: right gap %d",
+                 c->w, c->h, c->lang,
+                 ra.width - (ta.x + ta.width));
+        lt_check(app, ra.width - (ta.x + ta.width) <= 8, what);
+    } else {
+        lt_check(app, ta.y >= sa.y + sa.height - 1,
+                 "stacked panels overlap");
+        /* stacked: both frames use the full width */
+        lt_check(app, abs(sa.width - ra.width) <= 2 &&
+                    abs(ta.width - ra.width) <= 2,
+                 "stacked frame not full width");
+    }
+
+    /* Files sits below row1, inside the dashboard, with real height */
+    lt_check(app, la.y >= ra.y + ra.height - 1,
+             "files_line overlaps row1");
+    /* child allocations carry the dashboard's margin offset (~5px), so
+     * allow a small tolerance on the bottom-edge comparison */
+    lt_check(app, la.y + la.height <= da.height + 8,
+             "files_line overflows dashboard");
+    snprintf(what, sizeof what, "%dx%d %s: files height %d",
+             c->w, c->h, c->lang, la.height);
+    lt_check(app, la.height >= 60, what);
+
+    /* footer anchored at the bottom of the window */
+    snprintf(what, sizeof what, "%dx%d %s: footer bottom y=%d win=%d",
+             c->w, c->h, c->lang, fy, wa.height);
+    lt_check(app, fy >= wa.height - 30 && fy <= wa.height + 2, what);
+
+    /* vertical surplus must go to the explorer, not the top panels:
+     * 880x640 vs 880x1040 (en) — panels identical, files grows ~400px */
+    if (idx == 1) { lt_share_h_640 = sa.height; lt_files_h_640 = la.height; }
+    if (idx == 2) {
+        lt_share_h_1040 = sa.height;
+        snprintf(what, sizeof what,
+                 "vertical surplus: share %d->%d files %d->%d",
+                 lt_share_h_640, sa.height, lt_files_h_640, la.height);
+        lt_check(app, abs(sa.height - lt_share_h_640) <= 2 &&
+                    la.height - lt_files_h_640 >= 300, what);
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+void ui_layout_self_test(App *app)
+{
+    lt_idx = lt_phase = 0;
+    lt_share_h_640 = lt_files_h_640 = lt_share_h_1040 = -1;
+    app->self_test_failures = 0;
+    gtk_widget_show_all(app->window);
+    gtk_window_present(GTK_WINDOW(app->window));
+    g_timeout_add(250, layout_tick, app);
 }

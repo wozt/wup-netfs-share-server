@@ -1,5 +1,5 @@
 /* Extracted from Capture2Cloud, commit 35e0d43; dashboard allocation guard removed for standalone use. */
-static int wozt_dashboard_row_extra(int surplus, gint64 before,
+static __attribute__((unused)) int wozt_dashboard_row_extra(int surplus, gint64 before,
                                     gint64 after, gint64 total)
 {
     if (surplus <= 0 || total <= 0) return 0;
@@ -7,7 +7,7 @@ static int wozt_dashboard_row_extra(int surplus, gint64 before,
                  (gint64)surplus * before / total);
 }
 
-static void wozt_dashboard_allocate_height(GtkWidget *dashboard,
+static __attribute__((unused)) void wozt_dashboard_allocate_height(GtkWidget *dashboard,
                                             GtkAllocation *allocation,
                                             gpointer userdata)
 {

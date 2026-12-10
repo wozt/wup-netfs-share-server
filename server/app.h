@@ -75,6 +75,7 @@ typedef struct {
     gboolean     loading;
     gboolean     show_requested; /* --show flag */
     gboolean     quitting;
+    gint         self_test_failures;
 } App;
 
 /* ui.c */
@@ -84,6 +85,7 @@ void       ui_update_tray(App *app);
 void       ui_rebuild_tray_menu(App *app);
 void       ui_tray_popup(GtkStatusIcon *icon, guint button, guint activate_time, gpointer data);
 void       ui_reflow(App *app, int width);
+void       ui_layout_self_test(App *app);
 void       ui_explorer_goto(App *app, const char *abs_dir);
 void       ui_explorer_refresh(App *app);
 void       ui_update_info(App *app);

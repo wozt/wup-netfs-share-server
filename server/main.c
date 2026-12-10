@@ -160,13 +160,6 @@ static gboolean instance_notify_existing(const char *path)
     return TRUE;
 }
 
-static gboolean self_test_quit(gpointer data)
-{
-    (void)data;
-    app_quit(g_app);
-    return G_SOURCE_REMOVE;
-}
-
 static void push_config(App *app)
 {
     ctrl_set_config(app->ctrl, app->share_dir, "0.0.0.0", app->port,
@@ -305,9 +298,9 @@ int main(int argc, char **argv)
     g_free(sock_path);
 
     if (self_test)
-        g_timeout_add(1200, self_test_quit, NULL);
+        ui_layout_self_test(app);   /* measures geometry, then quits */
 
     gtk_main();
     if (app->window) ctrl_stop(app->ctrl);
-    return 0;
+    return app->self_test_failures ? 1 : 0;
 }
