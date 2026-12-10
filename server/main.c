@@ -250,6 +250,13 @@ int main(int argc, char **argv)
 
     load_config(app);
 
+    /* default share folder: ~/wup-share (created on first run) */
+    if (!app->share_dir || !*app->share_dir) {
+        char *def = g_build_filename(g_get_home_dir(), "wup-share", NULL);
+        g_mkdir_with_parents(def, 0755);
+        app->share_dir = def;
+    }
+
     /* theme/language engine (ids persisted in the same settings file) */
     gchar *theme = NULL, *lang = NULL;
     GKeyFile *k = g_key_file_new();

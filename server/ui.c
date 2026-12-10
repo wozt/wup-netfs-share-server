@@ -226,8 +226,9 @@ static void explorer_load(App *app, const char *abs_dir)
                            wozt_ui_tr(app->std, "Cannot open folder"));
         return;
     }
-    GPtrArray *ents = g_ptr_array_new_with_free_func(
-        (GDestroyNotify)g_free);
+    /* elements are freed manually below (name, abspath, struct) —
+     * a free_func here would double-free them */
+    GPtrArray *ents = g_ptr_array_new();
     const char *name;
     while ((name = g_dir_read_name(dir))) {
         if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
