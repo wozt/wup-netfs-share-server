@@ -81,7 +81,16 @@ chmod 755 "$OUT/netfs-share-AppRun"
 chmod -R a+rX "$APPDIR"
 
 export OUTPUT="${OUTPUT:-$OUT/netfs-share-x86_64.AppImage}"
-"$LD" \
+# Keep the host GLib/GIO module ABI coherent: bundling glib breaks host
+# GIO modules (gvfs etc.) that expect the system libglib.
+exclude=()
+for pattern in 'libglib-2.0.so*' 'libgio-2.0.so*' 'libgobject-2.0.so*' \
+    'libgmodule-2.0.so*' 'libgthread-2.0.so*' 'libffi.so*' \
+    'libpcre2-*.so*' 'libmount.so*' 'libblkid.so*' \
+    'libstdc++.so*' 'libgcc_s.so*' 'libzstd.so*' 'libexpat.so*'; do
+  exclude+=("--exclude-library=$pattern")
+done
+"$LD" "${exclude[@]}" \
    --appdir "$APPDIR" \
    --executable "$APPDIR/usr/bin/netfs-share" \
    --executable "$APPDIR/usr/bin/netfs-server" \
