@@ -432,9 +432,9 @@ void ui_update_tray(App *app)
         if (app->blink_on)
             icon = disc_pixbuf(0xFF43A047u, 22);      /* green */
         else
-            icon = app_icon_pixbuf(app, 22);
+            icon = app_icon_pixbuf(app, 16);
     } else if (st == CTRL_RUNNING)
-        icon = app_icon_pixbuf(app, 22);
+        icon = app_icon_pixbuf(app, 16);
     else
         icon = disc_pixbuf(0xFF757575u, 22);          /* gray stopped */
 
@@ -925,14 +925,17 @@ GtkWidget *ui_build_window(App *app)
     GtkWidget *dragbox = gtk_event_box_new();
     gtk_widget_add_events(dragbox, GDK_BUTTON_PRESS_MASK);
     GtkWidget *brand = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
-    const char *icon_path = ui_data_path(app, "icons/netfs-share.png");
-    GtkWidget *appimg = gtk_image_new_from_file(icon_path);
-    if (!gtk_image_get_pixbuf(GTK_IMAGE(appimg))) {
-        gtk_image_clear(GTK_IMAGE(appimg));
+    GtkWidget *appimg = gtk_image_new();
+    GdkPixbuf *title_pb = app_icon_pixbuf(app, 16);
+    if (title_pb) {
+        gtk_image_set_from_pixbuf(GTK_IMAGE(appimg), title_pb);
+        g_object_unref(title_pb);
+    } else {
         gtk_image_set_from_icon_name(GTK_IMAGE(appimg),
                                      "folder-remote-symbolic",
                                      GTK_ICON_SIZE_MENU);
     }
+    gtk_widget_set_valign(appimg, GTK_ALIGN_CENTER);
     gtk_box_pack_start(GTK_BOX(brand), appimg, FALSE, FALSE, 0);
     GtkWidget *brand_label = gtk_label_new(APP_NAME);
     gtk_style_context_add_class(gtk_widget_get_style_context(brand_label),
