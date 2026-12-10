@@ -55,6 +55,7 @@ jobs:
       - name: Package tarball
         if: github.event_name == 'push'
         run: |
+          rm -f dist/netfs-share-AppRun   # build intermediate, not a deliverable
           mkdir -p pkg/netfs-share/bin pkg/netfs-share/share/netfs-share
           cp build/netfs-share build/netfs-server pkg/netfs-share/bin/
           cp -a data/themes data/languages data/icons pkg/netfs-share/share/netfs-share/
