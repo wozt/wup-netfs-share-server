@@ -92,20 +92,20 @@ jobs:
             echo "name=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
           else
             echo "tag=false" >> "$GITHUB_OUTPUT"
-            echo "name=nightly" >> "$GITHUB_OUTPUT"
+            echo "name=latest" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Clear previous nightly
+      - name: Clear previous rolling release
         if: steps.rel.outputs.tag != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete nightly --yes --cleanup-tag 2>/dev/null || true
+          gh release delete latest --yes --cleanup-tag 2>/dev/null || true
 
       - name: Release notes
         run: |
           {
-            echo "## NetFS Share ${GITHUB_REF_NAME}"
+            echo "## NetFS Share ${GITHUB_REF_NAME} (${GITHUB_SHA:0:7})"
             echo
             echo "GTK companion + standalone \`netfs-server\` daemon for the Wii U GamePad."
             echo
@@ -120,6 +120,6 @@ jobs:
           tag_name: ${{ steps.rel.outputs.name }}
           name: ${{ steps.rel.outputs.name }}
           body_path: notes.md
-          prerelease: ${{ steps.rel.outputs.tag != 'true' }}
-          make_latest: ${{ steps.rel.outputs.tag == 'true' }}
+          prerelease: false
+          make_latest: true
           files: dist/*
