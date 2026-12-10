@@ -65,30 +65,11 @@ token if configured.
 make test        # Xvfb self-test + i18n coverage + wire-protocol tests
 ```
 
-`tools/test_netfs_proto.py` starts the daemon and exercises the full framed
-protocol: AUTH/PING/STAT/OPENDIR/READDIR/OPEN/READ/WRITE/CLOSE/DELETE,
-path-escape (`EACCES`) and missing-path (`ENOENT`) handling.
-
 ## AppImage
 
 ```sh
 LINUXDEPLOY=/path/to/linuxdeploy-x86_64.AppImage bash tools/build-appimage.sh
 # -> dist/netfs-share-x86_64.AppImage
-```
-
-## CI / releases
-
-`.github/workflows/ci.yml` builds and tests on every push. Pushes to `main`
-republish the rolling `nightly` prerelease; version tags (`v*`) create a
-proper latest release with the AppImage and a tarball.
-
-## Layout
-
-```
-server/    GTK app (main.c, ui.c, ctrl.c, wup_icon.c) + daemon (netfs_server.c)
-           + wozt-gtk-standard engine (wozt_ui_standard.c, reference_layout.h)
-data/      themes/ languages/ icons/ netfs-share.desktop
-tools/     build-appimage.sh, tests, i18n checker
 ```
 
 License: GPL-3.0-or-later.
