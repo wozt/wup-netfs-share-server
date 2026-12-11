@@ -16,6 +16,7 @@
  * Without it the daemon is pure headless. SIGTERM/SIGINT also stop it.
  * The traffic is NOT encrypted: trusted LAN only. */
 #include "netfs_server.h"
+#include "build_info.h"
 #include <gio/gio.h>
 #include <arpa/inet.h>
 #include <dirent.h>
@@ -963,6 +964,7 @@ static void usage(FILE *f)
         "  --read-write        allow uploads (OPEN write / WRITE / DELETE)\n"
         "  --control-socket P  unix socket for the GTK companion (stats/stop)\n"
         "  --daemon            detach from the terminal\n"
+        "  --version           print version + build hash and exit\n"
         "  -h, --help          this help\n");
 }
 
@@ -983,6 +985,10 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--control-socket") && val) { control = val; ++i; }
         else if (!strcmp(a, "--read-write")) rw = TRUE;
         else if (!strcmp(a, "--daemon")) daemon = TRUE;
+        else if (!strcmp(a, "--version")) {
+            printf("netfs-server v%s (%s)\n", BUILD_VERSION, BUILD_GIT_HASH);
+            return 0;
+        }
         else if (!strcmp(a, "-h") || !strcmp(a, "--help")) { usage(stdout); return 0; }
         else { usage(stderr); return 2; }
     }

@@ -162,6 +162,12 @@
     "Save": "保存",
     "Quit": "退出",
     "Clients": "客户端",
-    "Server": "服务器"
+    "Server": "服务器",
+    "A different version of NetFS Share is already running.": "已在运行另一个版本的 NetFS Share。",
+    "Restart it to use this version?": "要重启它以使用此版本吗？",
+    "Restart": "重启",
+    "An older version of NetFS Share is already running.": "已在运行旧版本的 NetFS Share。",
+    "It cannot be managed remotely: close it from its tray icon (Quit), then launch this version again.": "无法远程管理：请从托盘图标退出它，然后启动此版本。",
+    "Transfers are in progress — the restart was refused. Try again later.": "正在进行传输——重启被拒绝。请稍后重试。"
   }
 }

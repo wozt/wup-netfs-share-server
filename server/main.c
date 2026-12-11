@@ -94,8 +94,16 @@ static gboolean main_poll(gpointer data)
 }
 
 /* ---- single instance ----------------------------------------------------
- * The primary instance listens on a private unix socket; a second launch
- * connects, sends "show\n" and exits. The primary raises its window. */
+ * The primary instance listens on a private unix socket. Wire protocol
+ * (one line per message):
+ *   "hello <version> <hash>"  -> "same\n" | "different\n" (+ window raised)
+ *   "quit"                    -> "bye\n"  then graceful shutdown
+ *   "restart <version> <hash>"-> "bye\n"  then shutdown, or "busy\n" while
+ *                               transfers are in flight
+ *   "show" (legacy client)    -> window raised, no reply
+ * Builds predating this protocol never answer "hello": the client reads
+ * an empty reply and treats the instance as "old" (cannot be managed
+ * remotely — the user must close it from its tray icon). */
 
 static char *app_socket_path(void)
 {
@@ -124,6 +132,11 @@ static int instance_listen(const char *path)
     return fd;
 }
 
+static void instance_reply(int fd, const char *msg)
+{
+    send(fd, msg, strlen(msg), MSG_NOSIGNAL);
+}
+
 static gboolean instance_accept(GIOChannel *ch, GIOCondition cond,
                                 gpointer data)
 {
@@ -131,33 +144,125 @@ static gboolean instance_accept(GIOChannel *ch, GIOCondition cond,
     App *app = data;
     int cfd = accept(g_io_channel_unix_get_fd(ch), NULL, NULL);
     if (cfd >= 0) {
-        char buf[64];
+        char buf[256];
         ssize_t n = recv(cfd, buf, sizeof buf - 1, 0);
         if (n > 0) {
             buf[n] = 0;
-            if (strstr(buf, "show")) app_show_window(app);
+            if (!strncmp(buf, "hello ", 6)) {
+                char ver[64] = "", hash[64] = "";
+                sscanf(buf + 6, "%63s %63s", ver, hash);
+                gboolean same = !strcmp(ver, BUILD_VERSION) &&
+                                !strcmp(hash, BUILD_GIT_HASH);
+                instance_reply(cfd, same ? "same\n" : "different\n");
+                app_show_window(app);
+            } else if (!strncmp(buf, "restart ", 8)) {
+                CtrlStats st;
+                if (ctrl_stats(app->ctrl, &st) && st.handles > 0)
+                    instance_reply(cfd, "busy\n");
+                else {
+                    instance_reply(cfd, "bye\n");
+                    app_quit(app);
+                }
+            } else if (!strncmp(buf, "quit", 4)) {
+                instance_reply(cfd, "bye\n");
+                app_quit(app);
+            } else if (strstr(buf, "show")) {
+                app_show_window(app);   /* legacy second-instance client */
+            }
         }
         close(cfd);
     }
     return G_SOURCE_CONTINUE;
 }
 
-/* returns TRUE when another instance is running (and was asked to show) */
-static gboolean instance_notify_existing(const char *path)
+/* Ask the running instance `msg`; returns 1 when it answered (reply may
+ * be empty for builds predating the protocol), 0 when none is running. */
+static int instance_request(const char *path, const char *msg,
+                            char *reply, size_t rlen)
 {
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (fd < 0) return FALSE;
+    if (fd < 0) return 0;
     struct sockaddr_un sa;
     memset(&sa, 0, sizeof sa);
     sa.sun_family = AF_UNIX;
     snprintf(sa.sun_path, sizeof sa.sun_path, "%s", path);
     if (connect(fd, (struct sockaddr *)&sa, sizeof sa) < 0) {
         close(fd);
-        return FALSE;
+        return 0;
     }
-    send(fd, "show\n", 5, MSG_NOSIGNAL);
+    send(fd, msg, strlen(msg), MSG_NOSIGNAL);
+    struct timeval tv = { 0, 400000 };   /* legacy builds never reply */
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    ssize_t n = recv(fd, reply, (int)rlen - 1, 0);
+    if (n < 0) n = 0;
+    reply[n] = '\0';
     close(fd);
-    return TRUE;
+    return 1;
+}
+
+/* Wait until the primary's socket stops accepting (process gone). The
+ * socket file itself may linger — connect() failing is the real signal. */
+static void instance_wait_exit(const char *path)
+{
+    for (int i = 0; i < 100; ++i) {
+        int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (fd < 0) return;
+        struct sockaddr_un sa;
+        memset(&sa, 0, sizeof sa);
+        sa.sun_family = AF_UNIX;
+        snprintf(sa.sun_path, sizeof sa.sun_path, "%s", path);
+        if (connect(fd, (struct sockaddr *)&sa, sizeof sa) < 0) {
+            close(fd);
+            return;
+        }
+        close(fd);
+        g_usleep(50000);
+    }
+}
+
+/* Re-exec this binary with --show (clean restart after an update). */
+static gboolean respawn_self(void)
+{
+    char *self = g_file_read_link("/proc/self/exe", NULL);
+    if (!self) return FALSE;
+    char *args[] = { self, (char *)"--show", NULL };
+    execv(self, args);
+    g_free(self);
+    return FALSE;   /* reached only on execv failure */
+}
+
+/* Another build owns the instance socket: "different" means the running
+ * instance understands this protocol and can be asked to restart;
+ * anything else means a legacy build that must be closed by hand. */
+static gboolean conflict_dialog(App *app, const char *reply)
+{
+    if (!strncmp(reply, "different", 9)) {
+        GtkWidget *dlg = gtk_message_dialog_new(
+            NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
+            "%s\n\n%s",
+            wozt_ui_tr(app->std,
+                "A different version of NetFS Share is already running."),
+            wozt_ui_tr(app->std,
+                "Restart it to use this version?"));
+        gtk_dialog_add_button(GTK_DIALOG(dlg),
+            wozt_ui_tr(app->std, "Restart"), GTK_RESPONSE_YES);
+        gtk_dialog_add_button(GTK_DIALOG(dlg),
+            wozt_ui_tr(app->std, "Cancel"), GTK_RESPONSE_NO);
+        gint r = gtk_dialog_run(GTK_DIALOG(dlg));
+        gtk_widget_destroy(dlg);
+        return r == GTK_RESPONSE_YES;
+    }
+    GtkWidget *dlg = gtk_message_dialog_new(
+        NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_OK,
+        "%s\n\n%s",
+        wozt_ui_tr(app->std,
+            "An older version of NetFS Share is already running."),
+        wozt_ui_tr(app->std,
+            "It cannot be managed remotely: close it from its tray icon "
+            "(Quit), then launch this version again."));
+    gtk_dialog_run(GTK_DIALOG(dlg));
+    gtk_widget_destroy(dlg);
+    return FALSE;
 }
 
 static void push_config(App *app)
@@ -199,14 +304,27 @@ static char *find_data_dir(void)
 int main(int argc, char **argv)
 {
     gboolean self_test = FALSE, show = FALSE;
+    gboolean quit_req = FALSE, restart_req = FALSE;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--self-test")) self_test = TRUE;
         else if (!strcmp(argv[i], "--show")) show = TRUE;
+        else if (!strcmp(argv[i], "--quit")) quit_req = TRUE;
+        else if (!strcmp(argv[i], "--restart")) restart_req = TRUE;
+        else if (!strcmp(argv[i], "--version")) {
+            /* no display, no instance handshake: pure provenance query */
+            printf("netfs-share v%s (%s)\n", BUILD_VERSION, BUILD_GIT_HASH);
+            return 0;
+        }
         else if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) {
             printf("netfs-share — GTK companion of the netfs-server daemon\n"
-                   "usage: netfs-share [--show] [--self-test]\n"
+                   "usage: netfs-share [--show] [--self-test] [--quit] "
+                   "[--restart]\n"
                    "  --show         open the window instead of starting in tray\n"
-                   "  --self-test    build UI under Xvfb and quit (CI)\n");
+                   "  --self-test    build UI under Xvfb and quit (CI)\n"
+                   "  --quit         ask the running instance to close, then exit\n"
+                   "  --restart      ask the running instance to restart this "
+                   "binary, then exit\n"
+                   "  --version      print version + build hash and exit\n");
             return 0;
         }
     }
@@ -234,11 +352,34 @@ int main(int argc, char **argv)
     app->icon_cache = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
                                             (GDestroyNotify)g_object_unref);
 
-    /* single instance: ask the running one to show its window, then exit */
     char *sock_path = app_socket_path();
-    if (!self_test && instance_notify_existing(sock_path)) {
-        g_free(sock_path);
-        return 0;
+
+    /* --quit / --restart delegate to the running instance, then exit */
+    if (!self_test && (quit_req || restart_req)) {
+        char msg[192], reply[64] = "";
+        if (quit_req)
+            snprintf(msg, sizeof msg, "quit\n");
+        else
+            snprintf(msg, sizeof msg, "restart %s %s\n",
+                     BUILD_VERSION, BUILD_GIT_HASH);
+        if (instance_request(sock_path, msg, reply, sizeof reply)) {
+            if (quit_req) {
+                g_free(sock_path);
+                return 0;
+            }
+            if (!strncmp(reply, "bye", 3)) {
+                instance_wait_exit(sock_path);
+                g_free(sock_path);
+                respawn_self();
+                return 1;   /* only reached if execv failed */
+            }
+            fprintf(stderr, "netfs-share: the running instance refused "
+                    "the restart (transfers in progress or legacy build)\n");
+            g_free(sock_path);
+            return 1;
+        }
+        /* nobody running: --quit is a no-op, --restart starts fresh */
+        if (quit_req) { g_free(sock_path); return 0; }
     }
 
     load_config(app);
@@ -264,6 +405,43 @@ int main(int argc, char **argv)
                                     lang ? lang : "en");
     g_free(theme);
     g_free(lang);
+
+    /* single instance: same build -> the running one shows its window and
+     * we exit; different or legacy build -> ask the user what to do */
+    if (!self_test) {
+        char hello[192], reply[64] = "";
+        snprintf(hello, sizeof hello, "hello %s %s\n",
+                 BUILD_VERSION, BUILD_GIT_HASH);
+        if (instance_request(sock_path, hello, reply, sizeof reply)) {
+            if (!strncmp(reply, "same", 4)) {
+                g_free(sock_path);
+                return 0;
+            }
+            gboolean restart = conflict_dialog(app, reply);
+            if (restart) {
+                char rmsg[192], rreply[64] = "";
+                snprintf(rmsg, sizeof rmsg, "restart %s %s\n",
+                         BUILD_VERSION, BUILD_GIT_HASH);
+                instance_request(sock_path, rmsg, rreply, sizeof rreply);
+                if (!strncmp(rreply, "bye", 3)) {
+                    instance_wait_exit(sock_path);
+                    g_free(sock_path);
+                    respawn_self();
+                    return 1;
+                }
+                GtkWidget *dlg = gtk_message_dialog_new(
+                    NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_INFO,
+                    GTK_BUTTONS_OK, "%s",
+                    wozt_ui_tr(app->std,
+                        "Transfers are in progress — the restart was "
+                        "refused. Try again later."));
+                gtk_dialog_run(GTK_DIALOG(dlg));
+                gtk_widget_destroy(dlg);
+            }
+            g_free(sock_path);
+            return 0;
+        }
+    }
 
     /* build UI + tray */
     ui_build_window(app);

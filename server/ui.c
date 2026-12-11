@@ -1162,7 +1162,7 @@ GtkWidget *ui_build_window(App *app)
     gtk_label_set_max_width_chars(GTK_LABEL(app->info_label), 60);
     gtk_widget_set_hexpand(app->info_label, TRUE);
     gtk_box_pack_start(GTK_BOX(footer), app->info_label, TRUE, TRUE, 0);
-    GtkWidget *ver = gtk_label_new("netfs-share v" APP_VERSION);
+    GtkWidget *ver = gtk_label_new("netfs-share v" APP_VERSION_FULL);
     gtk_style_context_add_class(gtk_widget_get_style_context(ver),
                                 "wozt-muted");
     gtk_box_pack_end(GTK_BOX(footer), ver, FALSE, FALSE, 0);

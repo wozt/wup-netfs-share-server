@@ -162,6 +162,12 @@
     "Stop sharing": "Teilen stoppen",
     "This folder is empty": "Dieser Ordner ist leer",
     "Traffic": "Datenverkehr",
-    "transferred": "übertragen"
+    "transferred": "übertragen",
+    "A different version of NetFS Share is already running.": "Eine andere Version von NetFS Share läuft bereits.",
+    "Restart it to use this version?": "Zum Verwenden dieser Version neu starten?",
+    "Restart": "Neu starten",
+    "An older version of NetFS Share is already running.": "Eine ältere Version von NetFS Share läuft bereits.",
+    "It cannot be managed remotely: close it from its tray icon (Quit), then launch this version again.": "Sie kann nicht fernverwaltet werden: Schließen Sie sie über ihr Tray-Symbol (Beenden) und starten Sie dann diese Version.",
+    "Transfers are in progress — the restart was refused. Try again later.": "Übertragungen laufen — der Neustart wurde abgelehnt. Versuchen Sie es später erneut."
   }
 }

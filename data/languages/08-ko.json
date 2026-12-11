@@ -162,6 +162,12 @@
     "Stop sharing": "공유 중지",
     "This folder is empty": "이 폴더는 비어 있습니다",
     "Traffic": "트래픽",
-    "transferred": "전송됨"
+    "transferred": "전송됨",
+    "A different version of NetFS Share is already running.": "다른 버전의 NetFS Share가 이미 실행 중입니다.",
+    "Restart it to use this version?": "이 버전을 사용하려면 다시 시작하시겠습니까?",
+    "Restart": "다시 시작",
+    "An older version of NetFS Share is already running.": "이전 버전의 NetFS Share가 이미 실행 중입니다.",
+    "It cannot be managed remotely: close it from its tray icon (Quit), then launch this version again.": "원격으로 관리할 수 없습니다. 트레이 아이콘에서 종료한 후 이 버전을 실행하세요.",
+    "Transfers are in progress — the restart was refused. Try again later.": "전송이 진행 중이므로 다시 시작이 거부되었습니다. 나중에 다시 시도하세요."
   }
 }

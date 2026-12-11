@@ -12,6 +12,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Verify checkout matches the triggering commit
+        run: |
+          test "$(git rev-parse HEAD)" = "${{ github.sha }}" || {
+            echo "HEAD $(git rev-parse HEAD) != GITHUB_SHA ${{ github.sha }}"; exit 1; }
+
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -20,11 +25,23 @@ jobs:
             libgtk-3-dev libjson-glib-dev libgdk-pixbuf-2.0-dev \
             librsvg2-dev xvfb
 
-      - name: Build
-        run: make
+      - name: Clean build
+        run: make clean && rm -rf dist pkg
 
-      - name: Tests (Xvfb self-test, i18n coverage, wire protocol)
+      - name: Build
+        run: make -j"$(nproc)"
+
+      - name: Tests (Xvfb layout self-test, i18n coverage, wire protocol)
         run: make test
+
+      - name: Provenance
+        run: |
+          ./build/netfs-share --version | tee /tmp/v1
+          ./build/netfs-server --version | tee /tmp/v2
+          grep -q "v$(grep '^VERSION' Makefile | head -1 | sed 's/.*:= *//')" /tmp/v1
+          grep -q "${GITHUB_SHA:0:7}" /tmp/v1 /tmp/v2
+
+      # ---- packaging (only after every test above passed) ----
 
       - name: Download linuxdeploy
         if: github.event_name == 'push'
@@ -33,34 +50,141 @@ jobs:
           curl -fSL -o "$HOME/bin/linuxdeploy.AppImage" \
             https://github.com/linuxdeploy/linuxdeploy/releases/latest/download/linuxdeploy-x86_64.AppImage
           chmod +x "$HOME/bin/linuxdeploy.AppImage"
-          echo "$HOME/bin" >> "$GITHUB_PATH"
+          cp "$HOME/bin/linuxdeploy.AppImage" tools/linuxdeploy.AppImage
 
       - name: Build AppImage
         if: github.event_name == 'push'
         env:
           LINUXDEPLOY: ${{ github.workspace }}/tools/linuxdeploy.AppImage
         run: |
-          cp "$HOME/bin/linuxdeploy.AppImage" tools/linuxdeploy.AppImage
+          rm -rf dist pkg
           bash tools/build-appimage.sh
           test -f dist/netfs-share-x86_64.AppImage
 
-      - name: Smoke-test AppImage
+      - name: Test AppImage (blocking)
         if: github.event_name == 'push'
         run: |
-          chmod +x dist/netfs-share-x86_64.AppImage
-          # AppRun must at least start and exit cleanly on --help path;
-          # full UI needs a display, so run under xvfb briefly.
-          timeout 20 xvfb-run -a ./dist/netfs-share-x86_64.AppImage --self-test || true
+          set -e
+          APP=dist/netfs-share-x86_64.AppImage
+          chmod +x "$APP"
+          # extraction mode: no FUSE needed on the runner
+          rm -rf /tmp/nfs-sq && mkdir -p /tmp/nfs-sq
+          (cd /tmp/nfs-sq && "$GITHUB_WORKSPACE/$APP" --appimage-extract >/dev/null)
+          SQ=/tmp/nfs-sq/squashfs-root
+          test -x "$SQ/AppRun"
+          test -x "$SQ/usr/bin/netfs-share"
+          test -x "$SQ/usr/bin/netfs-server"
+          # provenance inside the image
+          "$SQ/usr/bin/netfs-share" --version | grep -q "${GITHUB_SHA:0:7}"
+          "$SQ/usr/bin/netfs-server" --version | grep -q "${GITHUB_SHA:0:7}"
+          # resources shipped in the image
+          for d in themes languages icons; do
+            test -d "$SQ/usr/share/netfs-share/$d"
+          done
+          test "$(ls "$SQ/usr/share/netfs-share/themes"/*.json | wc -l)" -ge 7
+          test "$(ls "$SQ/usr/share/netfs-share/languages"/*.json | wc -l)" -ge 9
+          # GTK self-test through AppRun (sets APPDIR/WOZT_DATA_DIR itself)
+          timeout 90 xvfb-run -a "$SQ/AppRun" --self-test | tee /tmp/appimage-selftest.log
+          grep -q "LAYOUT-SELFTEST failures=0" /tmp/appimage-selftest.log
+          # functional daemon test from the extracted image, temp root
+          T=$(mktemp -d)
+          mkdir -p "$T/share"
+          "$SQ/usr/bin/netfs-server" --root "$T/share" --host 127.0.0.1 \
+            --port 18735 --read-write --control-socket "$T/ctrl.sock" \
+            >"$T/log" 2>&1 &
+          SPID=$!
+          for i in $(seq 1 50); do [ -S "$T/ctrl.sock" ] && break; sleep 0.1; done
+          test -S "$T/ctrl.sock"
+          python3 - "$T/ctrl.sock" <<'PYEOF'
+          import socket, sys
+          # one command per connection: stats, then a fresh conn for stop
+          s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
+          s.sendall(b"stats\n"); r = s.recv(256).decode()
+          assert "clients=" in r, r
+          s.close()
+          s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
+          s.sendall(b"stop\n"); s.recv(64); s.close()
+          PYEOF
+          wait $SPID
+          rm -rf "$T"
 
       - name: Package tarball
         if: github.event_name == 'push'
         run: |
           rm -f dist/netfs-share-AppRun   # build intermediate, not a deliverable
+          rm -rf pkg
           mkdir -p pkg/netfs-share/bin pkg/netfs-share/share/netfs-share
           cp build/netfs-share build/netfs-server pkg/netfs-share/bin/
           cp -a data/themes data/languages data/icons pkg/netfs-share/share/netfs-share/
           cp data/netfs-share.desktop pkg/netfs-share/share/
-          tar -C pkg -czf dist/netfs-share-${GITHUB_REF_NAME}-linux-x86_64.tar.gz netfs-share
+          tar -C pkg -czf "dist/netfs-share-${GITHUB_REF_NAME}-linux-x86_64.tar.gz" netfs-share
+          test -f "dist/netfs-share-${GITHUB_REF_NAME}-linux-x86_64.tar.gz"
+
+      - name: Test tarball (blocking)
+        if: github.event_name == 'push'
+        run: |
+          set -e
+          T=$(mktemp -d)
+          tar -C "$T" -xzf "dist/netfs-share-${GITHUB_REF_NAME}-linux-x86_64.tar.gz"
+          B="$T/netfs-share/bin"
+          # provenance from the extracted archive, no repo checkout needed
+          "$B/netfs-share" --version | grep -q "${GITHUB_SHA:0:7}"
+          "$B/netfs-server" --version | grep -q "${GITHUB_SHA:0:7}"
+          # resources resolved relative to the extracted tree
+          test -d "$T/netfs-share/share/netfs-share/themes"
+          # GTK self-test: data dir auto-detected at ../share/netfs-share,
+          # daemon resolved beside the app binary — no env vars needed
+          timeout 90 xvfb-run -a "$B/netfs-share" --self-test \
+            | tee /tmp/tarball-selftest.log
+          grep -q "LAYOUT-SELFTEST failures=0" /tmp/tarball-selftest.log
+          # functional daemon from the archive
+          mkdir -p "$T/share"
+          "$B/netfs-server" --root "$T/share" --host 127.0.0.1 \
+            --port 18736 --control-socket "$T/ctrl.sock" \
+            >"$T/log" 2>&1 &
+          SPID=$!
+          for i in $(seq 1 50); do [ -S "$T/ctrl.sock" ] && break; sleep 0.1; done
+          test -S "$T/ctrl.sock"
+          python3 - "$T/ctrl.sock" <<'PYEOF'
+          import socket, sys
+          s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
+          s.sendall(b"stats\n"); assert "clients=" in s.recv(256).decode()
+          s.close()
+          s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
+          s.sendall(b"stop\n"); s.recv(64); s.close()
+          PYEOF
+          wait $SPID
+          rm -rf "$T"
+
+      - name: Checksums and build manifest
+        if: github.event_name == 'push'
+        run: |
+          set -e
+          export APP_VERSION="$(awk -F':= *' '/^VERSION/{print $2}' Makefile)"
+          cd dist
+          sha256sum * | grep -v SHA256SUMS > SHA256SUMS
+          python3 - <<'PYEOF'
+          import hashlib, json, os, datetime
+          files = {}
+          for f in sorted(os.listdir('.')):
+              if f in ('SHA256SUMS', 'build-info.json'): continue
+              files[f] = hashlib.sha256(open(f,'rb').read()).hexdigest()
+          info = {
+              "app": "netfs-share",
+              "version": os.environ.get("APP_VERSION", ""),
+              "git_commit": os.environ["GITHUB_SHA"],
+              "git_hash_short": os.environ["GITHUB_SHA"][:7],
+              "commit_url": f"{os.environ['GITHUB_SERVER_URL']}/"
+                            f"{os.environ['GITHUB_REPOSITORY']}/commit/"
+                            f"{os.environ['GITHUB_SHA']}",
+              "built_at": datetime.datetime.now(datetime.timezone.utc)
+                          .isoformat(timespec="seconds"),
+              "runner": "ubuntu-24.04",
+              "files": files,
+          }
+          open("build-info.json","w").write(json.dumps(info, indent=2) + "\n")
+          PYEOF
+          cat build-info.json
 
       - name: Upload artifacts
         if: github.event_name == 'push'
@@ -76,15 +200,38 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    # serialize releases: an older run can never overwrite a newer one —
+    # jobs queue in trigger order and the stale check below drops outdated
+    # commits anyway
+    concurrency:
+      group: netfs-share-release-${{ github.ref_name }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
 
+      - name: Freshness check (branch pushes only)
+        id: fresh
+        run: |
+          if [ "${{ github.ref }}" != "refs/heads/main" ]; then
+            echo "fresh=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          git fetch --depth=1 origin main
+          MAIN=$(git rev-parse FETCH_HEAD)
+          if [ "$MAIN" = "${{ github.sha }}" ]; then
+            echo "fresh=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "fresh=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::main moved to $MAIN — ${{ github.sha }} is stale, skipping release"
+          fi
+
       - uses: actions/download-artifact@v4
+        if: steps.fresh.outputs.fresh == 'true'
         with:
           name: netfs-share-${{ github.ref_name }}
           path: dist
 
       - name: Determine release
+        if: steps.fresh.outputs.fresh == 'true'
         id: rel
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
@@ -96,25 +243,35 @@ jobs:
           fi
 
       - name: Clear previous rolling release
-        if: steps.rel.outputs.tag != 'true'
+        if: steps.fresh.outputs.fresh == 'true' && steps.rel.outputs.tag != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release delete latest --yes --cleanup-tag 2>/dev/null || true
 
       - name: Release notes
+        if: steps.fresh.outputs.fresh == 'true'
         run: |
+          VER=$(python3 -c "import json;print(json.load(open('dist/build-info.json'))['version'])")
           {
-            echo "## NetFS Share ${GITHUB_REF_NAME} (${GITHUB_SHA:0:7})"
+            echo "## NetFS Share ${VER}"
+            echo
+            echo "- Version: \`${VER}\`"
+            echo "- Commit: \`${GITHUB_SHA}\` (short: \`${GITHUB_SHA:0:7}\`)"
+            echo "- ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}"
             echo
             echo "GTK companion + standalone \`netfs-server\` daemon for the Wii U GamePad."
+            echo "Verified: layout self-test, wire protocol, AppImage and tarball tests."
             echo
             echo "### Assets"
             echo "- \`netfs-share-x86_64.AppImage\` — portable AppImage"
             echo "- \`netfs-share-*-linux-x86_64.tar.gz\` — binaries + themes/languages"
+            echo "- \`SHA256SUMS\`, \`build-info.json\` — provenance"
           } > notes.md
+          cat notes.md
 
       - name: Publish release
+        if: steps.fresh.outputs.fresh == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.rel.outputs.name }}
@@ -122,4 +279,26 @@ jobs:
           body_path: notes.md
           prerelease: false
           make_latest: true
+          target_commitish: ${{ github.sha }}
           files: dist/*
+
+      - name: Verify published assets
+        if: steps.fresh.outputs.fresh == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          V=/tmp/nfs-verify && rm -rf "$V" && mkdir -p "$V"
+          gh release download "${{ steps.rel.outputs.name }}" \
+            --repo "${{ github.repository }}" --dir "$V" --clobber
+          cd "$V"
+          # every file listed in SHA256SUMS must match what was tested
+          sha256sum -c SHA256SUMS
+          # the manifest must describe this exact commit
+          python3 - <<'PYEOF'
+          import json, os
+          info = json.load(open("build-info.json"))
+          assert info["git_commit"] == os.environ["GITHUB_SHA"], info
+          assert info["version"], info
+          print("manifest OK:", info["version"], info["git_hash_short"])
+          PYEOF

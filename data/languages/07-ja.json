@@ -162,6 +162,12 @@
     "Status": "状態",
     "Save": "保存",
     "Quit": "終了",
-    "Clients": "クライアント"
+    "Clients": "クライアント",
+    "A different version of NetFS Share is already running.": "別のバージョンの NetFS Share がすでに実行されています。",
+    "Restart it to use this version?": "このバージョンを使うために再起動しますか？",
+    "Restart": "再起動",
+    "An older version of NetFS Share is already running.": "古いバージョンの NetFS Share がすでに実行されています。",
+    "It cannot be managed remotely: close it from its tray icon (Quit), then launch this version again.": "リモート管理できません。トレイアイコンから終了し、このバージョンを起動してください。",
+    "Transfers are in progress — the restart was refused. Try again later.": "転送が進行中のため、再起動は拒否されました。後でもう一度お試しください。"
   }
 }

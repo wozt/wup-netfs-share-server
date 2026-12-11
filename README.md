@@ -26,7 +26,8 @@ The app spawns `netfs-server` and controls it over a Unix socket
 - **Tray icon**: orange while loading, neutral while running,
   green blinking while transfers are active; left-click shows the window,
   right-click menu (show / start-stop / quit)
-- **Single instance**: second launch raises the existing window
+- **Single instance**: second launch of the same build raises the window;
+  a different build is detected and can be restarted cleanly
 - **Starts minimized** to the tray (`--show` to open immediately)
 - Server options: port, access token, read-write mode
 - Protocol-compatible with the Python reference server
@@ -46,14 +47,23 @@ make install    # -> /usr/local (PREFIX=/opt/local to override)
 ```sh
 ./build/netfs-share            # starts in the tray
 ./build/netfs-share --show     # opens the window immediately
+./build/netfs-share --version  # version + git hash of this build
+./build/netfs-share --quit     # ask the running instance to close
+./build/netfs-share --restart  # ask it to restart this binary (updates)
 NETFS_SERVER_BIN=./build/netfs-server ./build/netfs-share   # explicit daemon path
 ```
+
+After updating the binary, `netfs-share --restart` cleanly swaps the
+running instance for the new one (it refuses while transfers are in
+flight). A second launch of the *same* build just raises the window; a
+different build asks before restarting. Builds older than this mechanism
+cannot be managed remotely — close them from the tray icon first.
 
 Headless use — no GUI at all:
 
 ```sh
 ./build/netfs-server --root /path/to/share --host 0.0.0.0 --port 8734 \
-    [--token SECRET] [--read-write] [--daemon]
+    [--token SECRET] [--read-write] [--daemon] [--version]
 ```
 
 On the GamePad: *Settings → Network Storage* → server IP, port `8734`,

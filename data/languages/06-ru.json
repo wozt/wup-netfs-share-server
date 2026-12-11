@@ -162,6 +162,12 @@
     "Save": "Сохранить",
     "Quit": "Выход",
     "Clients": "Клиенты",
-    "Server": "Сервер"
+    "Server": "Сервер",
+    "A different version of NetFS Share is already running.": "Уже запущена другая версия NetFS Share.",
+    "Restart it to use this version?": "Перезапустить её, чтобы использовать эту версию?",
+    "Restart": "Перезапустить",
+    "An older version of NetFS Share is already running.": "Уже запущена старая версия NetFS Share.",
+    "It cannot be managed remotely: close it from its tray icon (Quit), then launch this version again.": "Ею нельзя управлять удалённо: закройте её через значок в трее (Выход), затем запустите эту версию.",
+    "Transfers are in progress — the restart was refused. Try again later.": "Выполняются передачи — перезапуск отклонён. Повторите попытку позже."
   }
 }

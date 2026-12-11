@@ -9,7 +9,8 @@ CFLAGS  += $(shell pkg-config --cflags $(PKGS))
 LDLIBS  := $(shell pkg-config --libs $(PKGS)) -lpthread
 SLDLIBS := $(shell pkg-config --libs $(SPKGS)) -lpthread
 
-VERSION := 1.0.0
+VERSION := 1.0.1
+GIT_HASH := $(shell git rev-parse --short=7 HEAD 2>/dev/null || echo nogit)
 APP_NAME := netfs-share
 SRV_NAME := netfs-server
 
@@ -21,6 +22,21 @@ BUILD   := build
 APP_BIN := $(BUILD)/$(APP_NAME)
 SRV_BIN := $(BUILD)/$(SRV_NAME)
 
+# Provenance stamp: regenerated every run but only rewritten when the
+# version or commit actually changed, so `make` rebuilds the binaries
+# exactly when the build identity changes — never stale, never noisy.
+# Archive builds without .git get the explicit "nogit" fallback.
+BUILD_INFO := $(BUILD)/build_info.h
+$(BUILD_INFO): FORCE
+	@mkdir -p $(BUILD)
+	@{ printf '#define BUILD_VERSION "%s"\n' '$(VERSION)'; \
+	   printf '#define BUILD_GIT_HASH "%s"\n' '$(GIT_HASH)'; \
+	   printf '#define BUILD_VERSION_STRING "%s (%s)"\n' \
+	          '$(VERSION)' '$(GIT_HASH)'; } > $@.tmp
+	@cmp -s $@.tmp $@ 2>/dev/null || mv $@.tmp $@
+	@rm -f $@.tmp
+FORCE:
+
 DATA_DIR := data
 DESTDIR  ?=
 PREFIX   ?= /usr/local
@@ -30,16 +46,16 @@ PREFIX   ?= /usr/local
 all: app server
 
 server: $(SRV_BIN)
-$(SRV_BIN): $(SRV_SRC) server/netfs_server.h
+$(SRV_BIN): $(SRV_SRC) server/netfs_server.h $(BUILD_INFO)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) $< -o $@ $(SLDLIBS)
+	$(CC) $(CFLAGS) -I$(BUILD) $< -o $@ $(SLDLIBS)
 
 app: $(APP_BIN)
 $(APP_BIN): $(APP_SRC) server/app.h server/ctrl.h \
             server/wup_icon.h server/wozt_ui_standard.h \
-            server/reference_layout.h
+            server/reference_layout.h $(BUILD_INFO)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) $(APP_SRC) -o $@ $(LDLIBS) -DAPP_VERSION='"$(VERSION)"'
+	$(CC) $(CFLAGS) -I$(BUILD) $(APP_SRC) -o $@ $(LDLIBS)
 
 install: all
 	install -Dm755 $(APP_BIN) $(DESTDIR)$(PREFIX)/bin/$(APP_NAME)

@@ -162,6 +162,12 @@
     "Stop sharing": "Parar partilha",
     "This folder is empty": "Esta pasta está vazia",
     "Traffic": "Tráfego",
-    "transferred": "transferido"
+    "transferred": "transferido",
+    "A different version of NetFS Share is already running.": "Já está em execução outra versão do NetFS Share.",
+    "Restart it to use this version?": "Reiniciá-la para usar esta versão?",
+    "Restart": "Reiniciar",
+    "An older version of NetFS Share is already running.": "Já está em execução uma versão antiga do NetFS Share.",
+    "It cannot be managed remotely: close it from its tray icon (Quit), then launch this version again.": "Não pode ser gerida remotamente: feche-a a partir do ícone da área de notificação (Sair) e depois inicie esta versão.",
+    "Transfers are in progress — the restart was refused. Try again later.": "Existem transferências em curso — o reinício foi recusado. Tente novamente mais tarde."
   }
 }
