@@ -112,6 +112,7 @@ jobs:
         if: github.event_name == 'push'
         run: |
           rm -f dist/netfs-share-AppRun   # build intermediate, not a deliverable
+          rm -rf dist/netfs-share.AppDir # linuxdeploy staging dir
           rm -rf pkg
           mkdir -p pkg/netfs-share/bin pkg/netfs-share/share/netfs-share
           cp build/netfs-share build/netfs-server pkg/netfs-share/bin/
@@ -162,11 +163,13 @@ jobs:
           set -e
           export APP_VERSION="$(awk -F':= *' '/^VERSION/{print $2}' Makefile)"
           cd dist
-          sha256sum * | grep -v SHA256SUMS > SHA256SUMS
+          find . -mindepth 1 -maxdepth 1 -type f ! -name SHA256SUMS \
+            -exec sha256sum {} + | sed 's| \./| |' > SHA256SUMS
           python3 - <<'PYEOF'
           import hashlib, json, os, datetime
           files = {}
           for f in sorted(os.listdir('.')):
+              if not os.path.isfile(f): continue
               if f in ('SHA256SUMS', 'build-info.json'): continue
               files[f] = hashlib.sha256(open(f,'rb').read()).hexdigest()
           info = {
