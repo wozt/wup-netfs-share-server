@@ -2,6 +2,7 @@
 # Standard: wozt-gtk-standard v1.3
 
 CC      ?= cc
+.DEFAULT_GOAL := all
 CFLAGS  ?= -O2 -Wall -Wextra
 PKGS    := gtk+-3.0 json-glib-1.0 gdk-pixbuf-2.0 gio-2.0 glib-2.0
 SPKGS   := glib-2.0 gio-2.0
@@ -9,13 +10,13 @@ CFLAGS  += $(shell pkg-config --cflags $(PKGS))
 LDLIBS  := $(shell pkg-config --libs $(PKGS)) -lpthread
 SLDLIBS := $(shell pkg-config --libs $(SPKGS)) -lpthread
 
-VERSION := 1.0.1
+VERSION := 1.1.0
 GIT_HASH := $(shell git rev-parse --short=7 HEAD 2>/dev/null || echo nogit)
 APP_NAME := netfs-share
 SRV_NAME := netfs-server
 
 APP_SRC := server/main.c server/ui.c server/ctrl.c server/wup_icon.c \
-           server/wozt_ui_standard.c
+           server/fileops.c server/wozt_ui_standard.c
 SRV_SRC := server/netfs_server.c
 
 BUILD   := build
@@ -52,7 +53,7 @@ $(SRV_BIN): $(SRV_SRC) server/netfs_server.h $(BUILD_INFO)
 
 app: $(APP_BIN)
 $(APP_BIN): $(APP_SRC) server/app.h server/ctrl.h \
-            server/wup_icon.h server/wozt_ui_standard.h \
+            server/wup_icon.h server/wozt_ui_standard.h server/fileops.c \
             server/reference_layout.h $(BUILD_INFO)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -I$(BUILD) $(APP_SRC) -o $@ $(LDLIBS)

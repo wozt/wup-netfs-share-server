@@ -328,7 +328,14 @@ static gboolean tree_selected_iter(App *app, GtkTreeIter *it)
 {
     GtkTreeSelection *sel =
         gtk_tree_view_get_selection(GTK_TREE_VIEW(app->tree_view));
-    return gtk_tree_selection_get_selected(sel, NULL, it);
+    GtkTreeModel *model = NULL;
+    GList *rows = gtk_tree_selection_get_selected_rows(sel, &model);
+    gboolean ok = FALSE;
+    if (rows) {
+        ok = gtk_tree_model_get_iter(model, it, rows->data);
+        g_list_free_full(rows, (GDestroyNotify)gtk_tree_path_free);
+    }
+    return ok;
 }
 
 void ui_update_info(App *app)
@@ -1336,8 +1343,11 @@ GtkWidget *ui_build_window(App *app)
                      G_CALLBACK(on_row_activated), app);
     GtkTreeSelection *tsel =
         gtk_tree_view_get_selection(GTK_TREE_VIEW(app->tree_view));
+    gtk_tree_selection_set_mode(tsel, GTK_SELECTION_MULTIPLE);
+    gtk_tree_view_set_rubber_banding(GTK_TREE_VIEW(app->tree_view), TRUE);
     g_signal_connect(tsel, "changed",
                      G_CALLBACK(on_selection_changed), app);
+    ui_explorer_install_interactions(app);
 
     /* ---- footer: selection info + version ---- */
     GtkWidget *footer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);

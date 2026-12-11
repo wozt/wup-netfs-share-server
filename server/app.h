@@ -58,6 +58,9 @@ typedef struct {
     char          browse_dir[4096];   /* absolute path being shown */
     GHashTable   *wup_cache;     /* abspath -> WupInfo* (owned) */
     GHashTable   *icon_cache;    /* abspath -> GdkPixbuf* (owned ref) */
+    GList        *clipboard_paths;
+    gboolean      clipboard_cut;
+    gboolean      clipboard_owned;
 
     /* dashboard layout */
     GtkWidget *dashboard;
@@ -91,6 +94,7 @@ void       ui_layout_self_test(App *app);
 void       ui_explorer_goto(App *app, const char *abs_dir);
 void       ui_explorer_refresh(App *app);
 void       ui_update_info(App *app);
+void       ui_explorer_install_interactions(App *app);
 void       ui_apply_saved_config(App *app);
 gboolean   ui_save_config(App *app);
 const char *ui_data_path(App *app, const char *rel);
