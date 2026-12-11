@@ -53,7 +53,7 @@ typedef struct {
 
     /* explorer */
     GtkListStore *store;
-    GtkWidget    *icon_view;
+    GtkWidget    *tree_view;
     GtkWidget    *browse_path;   /* label: current dir relative to share */
     char          browse_dir[4096];   /* absolute path being shown */
     GHashTable   *wup_cache;     /* abspath -> WupInfo* (owned) */

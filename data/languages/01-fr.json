@@ -168,6 +168,11 @@
     "Restart": "Redémarrer",
     "An older version of NetFS Share is already running.": "Une ancienne version de NetFS Share est en cours d'exécution.",
     "It cannot be managed remotely: close it from its tray icon (Quit), then launch this version again.": "Elle ne peut pas être gérée à distance : fermez-la depuis son icône de zone de notification (Quitter), puis lancez cette version.",
-    "Transfers are in progress — the restart was refused. Try again later.": "Des transferts sont en cours — le redémarrage a été refusé. Réessayez plus tard."
+    "Transfers are in progress — the restart was refused. Try again later.": "Des transferts sont en cours — le redémarrage a été refusé. Réessayez plus tard.",
+    "Name": "Nom",
+    "Size": "Taille",
+    "Type": "Type",
+    "Modified": "Modifié",
+    "File": "Fichier"
   }
 }

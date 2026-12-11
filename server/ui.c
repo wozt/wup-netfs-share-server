@@ -13,6 +13,8 @@
 
 static App *g_app;
 
+static void ui_translate_columns(App *app);
+
 /* ---- small utilities ---------------------------------------------------- */
 
 const char *ui_data_path(App *app, const char *rel)
@@ -140,6 +142,7 @@ typedef struct {
     char    *abspath;
     gboolean is_dir;
     guint64  size;
+    gint64   mtime;
 } DirEnt;
 
 static gint dirent_cmp(gconstpointer a, gconstpointer b)
@@ -158,13 +161,14 @@ static GdkPixbuf *icon_from_name(const char *icon_name, gint size)
 }
 
 static GdkPixbuf *entry_icon(App *app, const char *abspath, const char *name,
-                              gboolean is_dir, EntryKind *kind_out)
+                              gboolean is_dir, EntryKind *kind_out,
+                              gint icon_px)
 {
     *kind_out = KIND_FILE;
     if (is_dir) {
         *kind_out = KIND_DIR;
-        GdkPixbuf *pb = icon_from_name("folder", 48);
-        if (!pb) pb = icon_from_name("inode-directory", 48);
+        GdkPixbuf *pb = icon_from_name("folder", icon_px);
+        if (!pb) pb = icon_from_name("inode-directory", icon_px);
         return pb;
     }
     if (is_wup_name(name)) {
@@ -179,8 +183,14 @@ static GdkPixbuf *entry_icon(App *app, const char *abspath, const char *name,
             copy->description[sizeof copy->description - 1] = '\0';
             g_hash_table_insert(app->wup_cache, g_strdup(abspath), copy);
             pb = wup_icon_load(abspath, &info);
+            if (pb && gdk_pixbuf_get_width(pb) > icon_px) {
+                GdkPixbuf *s = gdk_pixbuf_scale_simple(
+                    pb, icon_px, icon_px, GDK_INTERP_BILINEAR);
+                g_object_unref(pb);
+                pb = s;
+            }
         }
-        if (!pb) pb = icon_from_name("application-x-executable", 48);
+        if (!pb) pb = icon_from_name("application-x-executable", icon_px);
         if (pb)
             g_hash_table_insert(app->icon_cache, g_strdup(abspath),
                                 g_object_ref(pb));
@@ -188,17 +198,17 @@ static GdkPixbuf *entry_icon(App *app, const char *abspath, const char *name,
     }
     if (is_image_name(name)) {
         *kind_out = KIND_IMAGE;
-        GdkPixbuf *pb = gdk_pixbuf_new_from_file_at_scale(abspath, 96, 96,
-                                                        TRUE, NULL);
+        GdkPixbuf *pb = gdk_pixbuf_new_from_file_at_scale(
+            abspath, icon_px * 2, icon_px * 2, TRUE, NULL);
         if (pb) return pb;
     }
     gchar *ctype = g_content_type_guess(name, NULL, 0, NULL);
     const gchar *icon_name = ctype
         ? g_content_type_get_generic_icon_name(ctype) : NULL;
-    GdkPixbuf *pb = icon_name ? icon_from_name(icon_name, 48) : NULL;
+    GdkPixbuf *pb = icon_name ? icon_from_name(icon_name, icon_px) : NULL;
     g_free(ctype);
-    if (!pb) pb = icon_from_name("text-x-generic", 48);
-    if (!pb) pb = icon_from_name("unknown", 48);
+    if (!pb) pb = icon_from_name("text-x-generic", icon_px);
+    if (!pb) pb = icon_from_name("unknown", icon_px);
     return pb;
 }
 
@@ -238,9 +248,12 @@ static void explorer_load(App *app, const char *abs_dir)
         e->name = g_strdup(name);
         e->abspath = ap;
         e->is_dir = is_dir;
-        if (!is_dir) {
+        {
             struct stat st;
-            if (stat(ap, &st) == 0) e->size = (guint64)st.st_size;
+            if (stat(ap, &st) == 0) {
+                e->mtime = (gint64)st.st_mtime;
+                if (!is_dir) e->size = (guint64)st.st_size;
+            }
         }
         g_ptr_array_add(ents, e);
     }
@@ -253,12 +266,13 @@ static void explorer_load(App *app, const char *abs_dir)
     if (app->share_dir && strcmp(abs_dir, app->share_dir) != 0) {
         char *parent = g_path_get_dirname(abs_dir);
         if (g_str_has_prefix(parent, app->share_dir)) {
-            GdkPixbuf *pb = icon_from_name("go-up", 48);
-            if (!pb) pb = icon_from_name("folder", 48);
+            GdkPixbuf *pb = icon_from_name("go-up", 32);
+            if (!pb) pb = icon_from_name("folder", 32);
             gtk_list_store_append(app->store, &row);
             gtk_list_store_set(app->store, &row,
                                0, pb, 1, "..", 2, parent, 3, TRUE,
-                               4, (guint64)0, 5, (gint)KIND_DIR, -1);
+                               4, (guint64)0, 5, (gint)KIND_DIR,
+                               6, (gint64)0, -1);
             if (pb) g_object_unref(pb);
             have_rows = TRUE;
         }
@@ -268,11 +282,12 @@ static void explorer_load(App *app, const char *abs_dir)
     for (guint i = 0; i < ents->len; ++i) {
         DirEnt *e = g_ptr_array_index(ents, i);
         EntryKind kind;
-        GdkPixbuf *pb = entry_icon(app, e->abspath, e->name, e->is_dir, &kind);
+        GdkPixbuf *pb = entry_icon(app, e->abspath, e->name, e->is_dir,
+                                   &kind, 32);
         gtk_list_store_append(app->store, &row);
         gtk_list_store_set(app->store, &row,
                            0, pb, 1, e->name, 2, e->abspath, 3, e->is_dir,
-                           4, e->size, 5, (gint)kind, -1);
+                           4, e->size, 5, (gint)kind, 6, e->mtime, -1);
         if (pb) g_object_unref(pb);
         have_rows = TRUE;
         g_free(e->name);
@@ -308,24 +323,18 @@ void ui_explorer_refresh(App *app)
     if (app->browse_dir[0]) explorer_load(app, app->browse_dir);
 }
 
-/* GtkIconView has no GtkTreeSelection: fetch the first selected path. */
-static gboolean iconview_selected_iter(App *app, GtkTreeIter *it)
+/* GtkTreeView selection -> first selected iter. */
+static gboolean tree_selected_iter(App *app, GtkTreeIter *it)
 {
-    GList *paths = gtk_icon_view_get_selected_items(
-        GTK_ICON_VIEW(app->icon_view));
-    if (!paths) return FALSE;
-    GtkTreePath *path = paths->data;
-    gboolean ok = gtk_tree_model_get_iter(
-        GTK_TREE_MODEL(app->store), it, path);
-    for (GList *p = paths; p; p = p->next) gtk_tree_path_free(p->data);
-    g_list_free(paths);
-    return ok;
+    GtkTreeSelection *sel =
+        gtk_tree_view_get_selection(GTK_TREE_VIEW(app->tree_view));
+    return gtk_tree_selection_get_selected(sel, NULL, it);
 }
 
 void ui_update_info(App *app)
 {
     GtkTreeIter it;
-    if (!iconview_selected_iter(app, &it)) {
+    if (!tree_selected_iter(app, &it)) {
         gtk_label_set_text(GTK_LABEL(app->info_label), "");
         return;
     }
@@ -597,13 +606,14 @@ static void on_toggle_share(GtkButton *btn, gpointer data)
     ui_refresh_status(app);
 }
 
-static void on_explorer_activate(GtkIconView *view, gpointer data)
+static void on_row_activated(GtkTreeView *view, GtkTreePath *path,
+                             GtkTreeViewColumn *col, gpointer data)
 {
-    (void)view;
+    (void)col;
     App *app = data;
+    GtkTreeModel *model = gtk_tree_view_get_model(view);
     GtkTreeIter it;
-    if (!iconview_selected_iter(app, &it)) return;
-    GtkTreeModel *model = GTK_TREE_MODEL(app->store);
+    if (!gtk_tree_model_get_iter(model, &it, path)) return;
     gchar *abspath = NULL;
     gboolean is_dir = FALSE;
     gtk_tree_model_get(model, &it, 2, &abspath, 3, &is_dir, -1);
@@ -622,9 +632,9 @@ static void on_explorer_activate(GtkIconView *view, gpointer data)
     g_free(abspath);
 }
 
-static void on_selection_changed(GtkIconView *view, gpointer data)
+static void on_selection_changed(GtkTreeSelection *sel, gpointer data)
 {
-    (void)view;
+    (void)sel;
     ui_update_info(data);
 }
 
@@ -670,6 +680,7 @@ static void on_language_changed(GtkComboBox *c, gpointer data)
     if (id) {
         app->loading = TRUE;
         wozt_ui_standard_apply_language(app->std, id, app->window);
+        ui_translate_columns(app);
         ui_rebuild_tray_menu(app);
         ui_update_info(app);
         ui_refresh_status(app);
@@ -883,6 +894,115 @@ static int widget_pref_width(GtkWidget *w)
     gint mn = 0, nat = 0;
     gtk_widget_get_preferred_width(w, &mn, &nat);
     return MAX(mn, nat);
+}
+
+/* ---- file list columns --------------------------------------------------- */
+
+static void size_cell_data(GtkTreeViewColumn *col, GtkCellRenderer *cr,
+                           GtkTreeModel *model, GtkTreeIter *it, gpointer data)
+{
+    (void)col; (void)data;
+    gboolean is_dir = FALSE;
+    guint64 size = 0;
+    gtk_tree_model_get(model, it, 3, &is_dir, 4, &size, -1);
+    if (is_dir) {
+        g_object_set(cr, "text", "—", NULL);
+        return;
+    }
+    gchar *sz = human_size(size);
+    g_object_set(cr, "text", sz, NULL);
+    g_free(sz);
+}
+
+static void type_cell_data(GtkTreeViewColumn *col, GtkCellRenderer *cr,
+                           GtkTreeModel *model, GtkTreeIter *it, gpointer data)
+{
+    (void)col;
+    App *app = data;
+    gboolean is_dir = FALSE;
+    gint kind = KIND_FILE;
+    gtk_tree_model_get(model, it, 3, &is_dir, 5, &kind, -1);
+    const char *t = "WUP";
+    if (is_dir)               t = wozt_ui_tr(app->std, "Folder");
+    else if (kind == KIND_WUP) t = "WUP";
+    else if (kind == KIND_IMAGE) t = wozt_ui_tr(app->std, "Image");
+    else                       t = wozt_ui_tr(app->std, "File");
+    g_object_set(cr, "text", t, NULL);
+}
+
+static void mtime_cell_data(GtkTreeViewColumn *col, GtkCellRenderer *cr,
+                            GtkTreeModel *model, GtkTreeIter *it, gpointer data)
+{
+    (void)col; (void)data;
+    gint64 mt = 0;
+    gtk_tree_model_get(model, it, 6, &mt, -1);
+    if (mt <= 0) { g_object_set(cr, "text", "—", NULL); return; }
+    GDateTime *dt = g_date_time_new_from_unix_local((gint64)mt);
+    gchar *s = g_date_time_format(dt, "%Y-%m-%d %H:%M");
+    g_date_time_unref(dt);
+    g_object_set(cr, "text", s, NULL);
+    g_free(s);
+}
+
+/* sort functions: keyed by model column index (name=1 size=4 type=5 mtime=6) */
+static gint sort_name(GtkTreeModel *m, GtkTreeIter *a, GtkTreeIter *b,
+                      gpointer data)
+{
+    (void)data;
+    gboolean da = FALSE, db = FALSE;
+    gchar *na = NULL, *nb = NULL;
+    gtk_tree_model_get(m, a, 3, &da, 1, &na, -1);
+    gtk_tree_model_get(m, b, 3, &db, 1, &nb, -1);
+    gint r;
+    if (da != db) r = da ? -1 : 1;          /* folders first */
+    else          r = g_ascii_strcasecmp(na, nb);
+    g_free(na); g_free(nb);
+    return r;
+}
+
+static gint sort_size(GtkTreeModel *m, GtkTreeIter *a, GtkTreeIter *b,
+                      gpointer data)
+{
+    (void)data;
+    guint64 sa = 0, sb = 0;
+    gtk_tree_model_get(m, a, 4, &sa, -1);
+    gtk_tree_model_get(m, b, 4, &sb, -1);
+    return sa < sb ? -1 : sa > sb;
+}
+
+static gint sort_type(GtkTreeModel *m, GtkTreeIter *a, GtkTreeIter *b,
+                      gpointer data)
+{
+    (void)data;
+    gint ka = 0, kb = 0;
+    gtk_tree_model_get(m, a, 5, &ka, -1);
+    gtk_tree_model_get(m, b, 5, &kb, -1);
+    return ka - kb;
+}
+
+static gint sort_mtime(GtkTreeModel *m, GtkTreeIter *a, GtkTreeIter *b,
+                       gpointer data)
+{
+    (void)data;
+    gint64 ta = 0, tb = 0;
+    gtk_tree_model_get(m, a, 6, &ta, -1);
+    gtk_tree_model_get(m, b, 6, &tb, -1);
+    return ta < tb ? -1 : ta > tb;
+}
+
+/* Column titles are not widgets: the generic retranslate walk cannot see
+ * them, so they are refreshed explicitly on language change. */
+static const char *const col_keys[] = {"Name", "Size", "Type", "Modified"};
+
+static void ui_translate_columns(App *app)
+{
+    if (!app->tree_view) return;
+    for (gint i = 0; i < 4; ++i) {
+        GtkTreeViewColumn *c = gtk_tree_view_get_column(
+            GTK_TREE_VIEW(app->tree_view), i);
+        if (c) gtk_tree_view_column_set_title(
+            c, wozt_ui_tr(app->std, col_keys[i]));
+    }
 }
 
 GtkWidget *ui_build_window(App *app)
@@ -1145,21 +1265,78 @@ GtkWidget *ui_build_window(App *app)
     gtk_widget_set_vexpand(sw, TRUE);
     gtk_box_pack_start(GTK_BOX(files_outer), sw, TRUE, TRUE, 0);
 
-    app->store = gtk_list_store_new(6,
+    /* store: icon, name, abspath, is_dir, size, kind, mtime */
+    app->store = gtk_list_store_new(7,
         GDK_TYPE_PIXBUF, G_TYPE_STRING, G_TYPE_STRING,
-        G_TYPE_BOOLEAN, G_TYPE_UINT64, G_TYPE_INT);
-    app->icon_view = gtk_icon_view_new_with_model(
+        G_TYPE_BOOLEAN, G_TYPE_UINT64, G_TYPE_INT, G_TYPE_INT64);
+
+    app->tree_view = gtk_tree_view_new_with_model(
         GTK_TREE_MODEL(app->store));
-    gtk_icon_view_set_pixbuf_column(GTK_ICON_VIEW(app->icon_view), 0);
-    gtk_icon_view_set_text_column(GTK_ICON_VIEW(app->icon_view), 1);
-    gtk_icon_view_set_item_width(GTK_ICON_VIEW(app->icon_view), 96);
-    gtk_icon_view_set_selection_mode(GTK_ICON_VIEW(app->icon_view),
-                                     GTK_SELECTION_SINGLE);
-    gtk_icon_view_set_columns(GTK_ICON_VIEW(app->icon_view), -1);
-    gtk_container_add(GTK_CONTAINER(sw), app->icon_view);
-    g_signal_connect(app->icon_view, "item-activated",
-                     G_CALLBACK(on_explorer_activate), app);
-    g_signal_connect(app->icon_view, "selection-changed",
+    gtk_tree_view_set_headers_visible(GTK_TREE_VIEW(app->tree_view), TRUE);
+
+    /* Name: icon + text in a single column */
+    GtkCellRenderer *icon_cr = gtk_cell_renderer_pixbuf_new();
+    GtkCellRenderer *name_cr = gtk_cell_renderer_text_new();
+    g_object_set(name_cr, "ellipsize", PANGO_ELLIPSIZE_END, NULL);
+    GtkTreeViewColumn *col_name = gtk_tree_view_column_new_with_attributes(
+        wozt_ui_tr(app->std, "Name"), name_cr, "text", 1, NULL);
+    gtk_tree_view_column_pack_start(col_name, icon_cr, FALSE);
+    gtk_tree_view_column_add_attribute(col_name, icon_cr, "pixbuf", 0);
+    gtk_tree_view_column_set_sort_column_id(col_name, 1);
+    gtk_tree_view_column_set_resizable(col_name, TRUE);
+    gtk_tree_view_column_set_expand(col_name, TRUE);
+    gtk_tree_view_column_set_min_width(col_name, 160);
+    gtk_tree_view_append_column(GTK_TREE_VIEW(app->tree_view), col_name);
+
+    GtkCellRenderer *size_cr = gtk_cell_renderer_text_new();
+    gtk_cell_renderer_set_alignment(size_cr, 1.0, 0.5);
+    GtkTreeViewColumn *col_size = gtk_tree_view_column_new();
+    gtk_tree_view_column_set_title(col_size,
+                                   wozt_ui_tr(app->std, "Size"));
+    gtk_tree_view_column_pack_start(col_size, size_cr, TRUE);
+    gtk_tree_view_column_set_cell_data_func(col_size, size_cr,
+                                            size_cell_data, NULL, NULL);
+    gtk_tree_view_column_set_sort_column_id(col_size, 4);
+    gtk_tree_view_column_set_resizable(col_size, TRUE);
+    gtk_tree_view_append_column(GTK_TREE_VIEW(app->tree_view), col_size);
+
+    GtkCellRenderer *type_cr = gtk_cell_renderer_text_new();
+    GtkTreeViewColumn *col_type = gtk_tree_view_column_new();
+    gtk_tree_view_column_set_title(col_type,
+                                   wozt_ui_tr(app->std, "Type"));
+    gtk_tree_view_column_pack_start(col_type, type_cr, TRUE);
+    gtk_tree_view_column_set_cell_data_func(col_type, type_cr,
+                                            type_cell_data, app, NULL);
+    gtk_tree_view_column_set_sort_column_id(col_type, 5);
+    gtk_tree_view_column_set_resizable(col_type, TRUE);
+    gtk_tree_view_append_column(GTK_TREE_VIEW(app->tree_view), col_type);
+
+    GtkCellRenderer *mt_cr = gtk_cell_renderer_text_new();
+    gtk_cell_renderer_set_alignment(mt_cr, 1.0, 0.5);
+    GtkTreeViewColumn *col_mt = gtk_tree_view_column_new();
+    gtk_tree_view_column_set_title(col_mt,
+                                   wozt_ui_tr(app->std, "Modified"));
+    gtk_tree_view_column_pack_start(col_mt, mt_cr, TRUE);
+    gtk_tree_view_column_set_cell_data_func(col_mt, mt_cr,
+                                            mtime_cell_data, NULL, NULL);
+    gtk_tree_view_column_set_sort_column_id(col_mt, 6);
+    gtk_tree_view_column_set_resizable(col_mt, TRUE);
+    gtk_tree_view_append_column(GTK_TREE_VIEW(app->tree_view), col_mt);
+
+    /* clickable headers sort the store (it is a GtkTreeSortable) */
+    GtkTreeSortable *sort = GTK_TREE_SORTABLE(app->store);
+    gtk_tree_sortable_set_sort_func(sort, 1, sort_name, NULL, NULL);
+    gtk_tree_sortable_set_sort_func(sort, 4, sort_size, NULL, NULL);
+    gtk_tree_sortable_set_sort_func(sort, 5, sort_type, NULL, NULL);
+    gtk_tree_sortable_set_sort_func(sort, 6, sort_mtime, NULL, NULL);
+    gtk_tree_sortable_set_sort_column_id(sort, 1, GTK_SORT_ASCENDING);
+
+    gtk_container_add(GTK_CONTAINER(sw), app->tree_view);
+    g_signal_connect(app->tree_view, "row-activated",
+                     G_CALLBACK(on_row_activated), app);
+    GtkTreeSelection *tsel =
+        gtk_tree_view_get_selection(GTK_TREE_VIEW(app->tree_view));
+    g_signal_connect(tsel, "changed",
                      G_CALLBACK(on_selection_changed), app);
 
     /* ---- footer: selection info + version ---- */
@@ -1271,6 +1448,7 @@ static gboolean layout_tick(gpointer data)
         if (c->lang && g_strcmp0(c->lang,
                 wozt_ui_standard_language_id(app->std)))
             wozt_ui_standard_apply_language(app->std, c->lang, app->window);
+        ui_translate_columns(app);
         gtk_window_resize(GTK_WINDOW(app->window), c->w, c->h);
         gtk_widget_queue_resize(app->window);
         lt_phase = 1;

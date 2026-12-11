@@ -168,6 +168,11 @@
     "Restart": "다시 시작",
     "An older version of NetFS Share is already running.": "이전 버전의 NetFS Share가 이미 실행 중입니다.",
     "It cannot be managed remotely: close it from its tray icon (Quit), then launch this version again.": "원격으로 관리할 수 없습니다. 트레이 아이콘에서 종료한 후 이 버전을 실행하세요.",
-    "Transfers are in progress — the restart was refused. Try again later.": "전송이 진행 중이므로 다시 시작이 거부되었습니다. 나중에 다시 시도하세요."
+    "Transfers are in progress — the restart was refused. Try again later.": "전송이 진행 중이므로 다시 시작이 거부되었습니다. 나중에 다시 시도하세요.",
+    "Name": "이름",
+    "Size": "크기",
+    "Type": "유형",
+    "Modified": "수정된 날짜",
+    "File": "파일"
   }
 }

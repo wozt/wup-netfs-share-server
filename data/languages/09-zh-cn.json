@@ -168,6 +168,11 @@
     "Restart": "重启",
     "An older version of NetFS Share is already running.": "已在运行旧版本的 NetFS Share。",
     "It cannot be managed remotely: close it from its tray icon (Quit), then launch this version again.": "无法远程管理：请从托盘图标退出它，然后启动此版本。",
-    "Transfers are in progress — the restart was refused. Try again later.": "正在进行传输——重启被拒绝。请稍后重试。"
+    "Transfers are in progress — the restart was refused. Try again later.": "正在进行传输——重启被拒绝。请稍后重试。",
+    "Name": "名称",
+    "Size": "大小",
+    "Type": "类型",
+    "Modified": "修改日期",
+    "File": "文件"
   }
 }
