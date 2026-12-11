@@ -20,10 +20,11 @@ struct NetfsCtrl {
     char     *control_path;
     char     *log_path;             /* daemon --log file, for error tails */
 
-    GPid      pid;              /* 0 = no child */
+    GPid      pid;              /* 0 = no child (or adopted headless) */
     CtrlState state;
     char     *error;
     GTimer   *started;          /* for the STARTING timeout */
+    guint     stat_fails;       /* consecutive stats failures while RUNNING */
 };
 
 NetfsCtrl *ctrl_new(void)
@@ -228,6 +229,16 @@ gboolean ctrl_start(NetfsCtrl *c, GError **error)
     if (c->pid) { g_set_error(error, G_IO_ERROR, G_IO_ERROR_BUSY,
                               "server already running"); return FALSE; }
     ctrl_clear_error(c);
+    /* A daemon already serving on our control socket (started headless or
+     * left over from a previous GUI run) is adopted, not duplicated. */
+    if (c->control_path) {
+        CtrlStats st;
+        if (ctrl_stats(c, &st)) {
+            c->state = CTRL_RUNNING;
+            c->stat_fails = 0;
+            return TRUE;
+        }
+    }
     const char *bin = ctrl_find_server_binary();
     if (!bin) {
         g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
@@ -300,8 +311,10 @@ gboolean ctrl_start(NetfsCtrl *c, GError **error)
 void ctrl_stop(NetfsCtrl *c)
 {
     ctrl_reap(c);
-    if (!c->pid) { c->state = CTRL_STOPPED; return; }
-    /* Polite stop through the control socket first (fast, clean). */
+    /* Polite stop through the control socket first — it works for spawned
+     * children AND for adopted headless instances whose pid we do not own
+     * (pid == 0). Quitting the GUI therefore also stops a headless server
+     * it has taken over. */
     if (c->control_path) {
         char *reply = control_query(c->control_path, "stop\n", NULL);
         g_free(reply);
@@ -329,22 +342,56 @@ void ctrl_stop(NetfsCtrl *c)
 CtrlState ctrl_state(NetfsCtrl *c)
 {
     ctrl_reap(c);
-    if (c->state == CTRL_STARTING && c->started &&
-        g_timer_elapsed(c->started, NULL) > 4.0) {
-        /* Never came up: kill the stuck child so no orphan server is left
-         * running unmanaged, then report the failure. */
-        ctrl_stop(c);
-        c->state = CTRL_ERROR;
-        ctrl_clear_error(c);
-        c->error = g_strdup("server did not come up in time");
-        if (c->started) { g_timer_destroy(c->started); c->started = NULL; }
-    }
-    /* STARTING -> RUNNING once the control socket answers. */
-    if (c->state == CTRL_STARTING && c->control_path) {
+    if (c->state == CTRL_STARTING) {
+        if (c->started &&
+            g_timer_elapsed(c->started, NULL) > 4.0) {
+            /* Never came up: kill the stuck child so no orphan server is
+             * left running unmanaged, then report the failure. */
+            ctrl_stop(c);
+            c->state = CTRL_ERROR;
+            ctrl_clear_error(c);
+            c->error = g_strdup("server did not come up in time");
+            if (c->started) {
+                g_timer_destroy(c->started);
+                c->started = NULL;
+            }
+            return c->state;
+        }
+        /* STARTING -> RUNNING once the control socket answers. */
         CtrlStats st;
         if (ctrl_stats(c, &st)) {
             c->state = CTRL_RUNNING;
-            if (c->started) { g_timer_destroy(c->started); c->started = NULL; }
+            c->stat_fails = 0;
+            if (c->started) {
+                g_timer_destroy(c->started);
+                c->started = NULL;
+            }
+        }
+        return c->state;
+    }
+    if (c->state == CTRL_RUNNING) {
+        /* Spawned children are reaped on death; an adopted headless server
+         * has no pid, so silence on the control socket is the only death
+         * signal (6 misses ~= 3 s of polling grace). */
+        CtrlStats st;
+        if (ctrl_stats(c, &st)) {
+            c->stat_fails = 0;
+        } else if (++c->stat_fails >= 6) {
+            c->state = CTRL_ERROR;
+            ctrl_clear_error(c);
+            c->error = g_strdup("server exited unexpectedly");
+        }
+        return c->state;
+    }
+    /* STOPPED/ERROR with no child of ours: a daemon started headless (or
+     * surviving from a previous GUI run) that answers on our control
+     * socket is adopted — the GUI takes over its management. */
+    if (!c->pid && c->control_path) {
+        CtrlStats st;
+        if (ctrl_stats(c, &st)) {
+            c->state = CTRL_RUNNING;
+            c->stat_fails = 0;
+            ctrl_clear_error(c);
         }
     }
     return c->state;
