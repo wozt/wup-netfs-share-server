@@ -18,6 +18,7 @@ struct NetfsCtrl {
     char     *token;
     gboolean  read_write;
     char     *control_path;
+    char     *log_path;             /* daemon --log file, for error tails */
 
     GPid      pid;              /* 0 = no child */
     CtrlState state;
@@ -56,6 +57,7 @@ void ctrl_free(NetfsCtrl *c)
     g_free(c->host);
     g_free(c->token);
     g_free(c->control_path);
+    g_free(c->log_path);
     g_free(c->error);
     if (c->started) g_timer_destroy(c->started);
     g_free(c);
@@ -91,6 +93,20 @@ const char *ctrl_find_server_binary(void)
     gchar *which = g_find_program_in_path("netfs-server");
     if (which) { found = which; return found; }
     return NULL;
+}
+
+/* $XDG_CACHE_HOME/netfs-share/server.log (default ~/.cache/...). */
+static char *server_log_path(void)
+{
+    const char *cache = g_getenv("XDG_CACHE_HOME");
+    char *base = (cache && *cache) ? g_strdup(cache)
+                                  : g_build_filename(g_get_home_dir(),
+                                                     ".cache", NULL);
+    char *dir = g_build_filename(base, "netfs-share", NULL);
+    g_free(base);
+    char *p = g_build_filename(dir, "server.log", NULL);
+    g_free(dir);
+    return p;
 }
 
 /* One unix-socket round trip: send `cmd`, read one line. NULL on failure. */
@@ -132,7 +148,8 @@ static char *control_query(const char *path, const char *cmd, gsize *len_out)
 gboolean ctrl_stats(NetfsCtrl *c, CtrlStats *out)
 {
     memset(out, 0, sizeof *out);
-    if (c->state != CTRL_RUNNING || !c->control_path) return FALSE;
+    /* No state gate: ctrl_state() relies on this to detect STARTING->RUNNING. */
+    if (!c->control_path) return FALSE;
     char *reply = control_query(c->control_path, "stats\n", NULL);
     if (!reply) return FALSE;
     /* clients=N handles=N rx=N tx=N root=PATH */
@@ -155,6 +172,40 @@ gboolean ctrl_stats(NetfsCtrl *c, CtrlStats *out)
     return TRUE;
 }
 
+/* Append the last log line to c->error so spawn failures are diagnosable
+ * even though the daemon's stderr goes to /dev/null. */
+static void append_log_tail(NetfsCtrl *c)
+{
+    if (!c->log_path || !c->error) return;
+    FILE *f = fopen(c->log_path, "rb");
+    if (!f) return;
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return; }
+    long sz = ftell(f);
+    if (sz <= 0) { fclose(f); return; }
+    long back = sz > 4096 ? 4096 : sz;
+    if (fseek(f, sz - back, SEEK_SET) != 0) { fclose(f); return; }
+    char buf[4097];
+    size_t n = fread(buf, 1, (size_t)back, f);
+    fclose(f);
+    buf[n] = '\0';
+    if (sz > back) {           /* drop the partial first line */
+        char *nl = strchr(buf, '\n');
+        if (!nl) return;
+        size_t skip = (size_t)(nl - buf) + 1;
+        memmove(buf, nl + 1, n - skip);
+        n -= skip;
+        buf[n] = '\0';
+    }
+    char *end = buf + n;
+    while (end > buf && (end[-1] == '\n' || end[-1] == '\r')) *--end = '\0';
+    char *nl = strrchr(buf, '\n');
+    const char *line = nl ? nl + 1 : buf;
+    if (!*line) return;
+    char *msg = g_strdup_printf("%s: %s", c->error, line);
+    g_free(c->error);
+    c->error = msg;
+}
+
 static void ctrl_reap(NetfsCtrl *c)
 {
     if (!c->pid) return;
@@ -166,6 +217,7 @@ static void ctrl_reap(NetfsCtrl *c)
             c->state = CTRL_ERROR;
             ctrl_clear_error(c);
             c->error = g_strdup("server exited unexpectedly");
+            append_log_tail(c);
         }
     }
 }
@@ -204,6 +256,15 @@ gboolean ctrl_start(NetfsCtrl *c, GError **error)
     }
     if (c->read_write)
         g_ptr_array_add(argv, (gpointer)"--read-write");
+    g_free(c->log_path);
+    c->log_path = server_log_path();
+    {
+        char *dir = g_path_get_dirname(c->log_path);
+        if (dir && *dir) g_mkdir_with_parents(dir, 0755);
+        g_free(dir);
+    }
+    g_ptr_array_add(argv, (gpointer)"--log");
+    g_ptr_array_add(argv, (gpointer)c->log_path);
     if (c->control_path && *c->control_path) {
         g_ptr_array_add(argv, (gpointer)"--control-socket");
         g_ptr_array_add(argv, (gpointer)c->control_path);
@@ -270,9 +331,13 @@ CtrlState ctrl_state(NetfsCtrl *c)
     ctrl_reap(c);
     if (c->state == CTRL_STARTING && c->started &&
         g_timer_elapsed(c->started, NULL) > 4.0) {
+        /* Never came up: kill the stuck child so no orphan server is left
+         * running unmanaged, then report the failure. */
+        ctrl_stop(c);
         c->state = CTRL_ERROR;
         ctrl_clear_error(c);
         c->error = g_strdup("server did not come up in time");
+        if (c->started) { g_timer_destroy(c->started); c->started = NULL; }
     }
     /* STARTING -> RUNNING once the control socket answers. */
     if (c->state == CTRL_STARTING && c->control_path) {

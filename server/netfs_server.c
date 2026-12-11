@@ -126,13 +126,36 @@ static void wr64(guint8 *p, uint64_t v)
     for (int i = 0; i < 8; ++i) { p[i] = v & 0xff; v >>= 8; }
 }
 
+static FILE *log_fp;    /* optional --log file, mirrors stderr */
+
+static int open_log_file(const char *path)
+{
+    if (!path || !*path) return -1;
+    char *dir = g_path_get_dirname(path);
+    if (dir && *dir && *dir != '.') g_mkdir_with_parents(dir, 0755);
+    g_free(dir);
+    struct stat st;
+    const char *mode = "a";
+    if (stat(path, &st) == 0 && st.st_size > (1 << 20)) mode = "w"; /* rotate >1MiB */
+    log_fp = fopen(path, mode);
+    return log_fp ? 0 : -1;
+}
+
 static void log_line(const char *fmt, ...)
 {
-    va_list ap;
+    va_list ap, ap2;
     va_start(ap, fmt);
+    va_copy(ap2, ap);
     fputs("netfs-server: ", stderr);
     vfprintf(stderr, fmt, ap);
     fputc('\n', stderr);
+    if (log_fp) {
+        fputs("netfs-server: ", log_fp);
+        vfprintf(log_fp, fmt, ap2);
+        fputc('\n', log_fp);
+        fflush(log_fp);
+    }
+    va_end(ap2);
     va_end(ap);
 }
 
@@ -963,6 +986,7 @@ static void usage(FILE *f)
         "  --token SECRET      shared secret; clients must AUTH first\n"
         "  --read-write        allow uploads (OPEN write / WRITE / DELETE)\n"
         "  --control-socket P  unix socket for the GTK companion (stats/stop)\n"
+        "  --log FILE          also append log lines to FILE\n"
         "  --daemon            detach from the terminal\n"
         "  --version           print version + build hash and exit\n"
         "  -h, --help          this help\n");
@@ -971,7 +995,7 @@ static void usage(FILE *f)
 int main(int argc, char **argv)
 {
     const char *root = NULL, *host = "127.0.0.1", *token = NULL;
-    const char *control = NULL;
+    const char *control = NULL, *log_path = NULL;
     int port = 8734;
     gboolean rw = FALSE, daemon = FALSE;
 
@@ -983,6 +1007,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--port") && val) { port = atoi(val); ++i; }
         else if (!strcmp(a, "--token") && val) { token = val; ++i; }
         else if (!strcmp(a, "--control-socket") && val) { control = val; ++i; }
+        else if (!strcmp(a, "--log") && val) { log_path = val; ++i; }
         else if (!strcmp(a, "--read-write")) rw = TRUE;
         else if (!strcmp(a, "--daemon")) daemon = TRUE;
         else if (!strcmp(a, "--version")) {
@@ -993,6 +1018,7 @@ int main(int argc, char **argv)
         else { usage(stderr); return 2; }
     }
     if (!root) { usage(stderr); return 2; }
+    if (log_path) open_log_file(log_path);
 
     if (daemon) {
         if (fork() > 0) return 0;
@@ -1013,13 +1039,13 @@ int main(int argc, char **argv)
     GError *error = NULL;
     NetfsServer *srv = netfs_server_new(root, host, port, token, rw, &error);
     if (!srv) {
-        fprintf(stderr, "netfs-server: %s\n", error->message);
+        log_line("%s", error->message);
         g_error_free(error);
         return 1;
     }
     netfs_server_set_control(srv, control);
     if (!netfs_server_start(srv, &error)) {
-        fprintf(stderr, "netfs-server: %s\n", error->message);
+        log_line("%s", error->message);
         g_error_free(error);
         netfs_server_free(srv);
         return 1;

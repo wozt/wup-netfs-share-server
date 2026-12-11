@@ -382,7 +382,10 @@ static const char *state_text(App *app, CtrlState st)
     switch (st) {
     case CTRL_STARTING: return "Starting…";
     case CTRL_RUNNING:  return "Running";
-    case CTRL_ERROR:    return ctrl_error(app->ctrl);
+    case CTRL_ERROR: {
+        const char *e = ctrl_error(app->ctrl);
+        return (e && *e) ? e : "Error";
+    }
     default:            return "Stopped";
     }
 }
@@ -487,8 +490,11 @@ void ui_refresh_status(App *app)
                        wozt_ui_tr(app->std, state));
     gtk_label_set_text(GTK_LABEL(app->server_state),
                        wozt_ui_tr(app->std, state));
+    gtk_widget_set_tooltip_text(app->server_state,
+                                wozt_ui_tr(app->std, state));
 
-    gboolean running = st == CTRL_RUNNING || st == CTRL_STARTING;
+    gboolean running = st == CTRL_RUNNING || st == CTRL_STARTING ||
+                       (st == CTRL_ERROR && ctrl_pid(app->ctrl) > 0);
     wozt_ui_button_set_label(GTK_BUTTON(app->start_button),
         wozt_ui_tr(app->std,
                    running ? "Stop sharing" : "Start sharing"));
@@ -500,6 +506,7 @@ void ui_refresh_status(App *app)
         char addr[64];
         snprintf(addr, sizeof addr, "%s:%d", ip, app->port);
         gtk_label_set_text(GTK_LABEL(app->server_addr), addr);
+        gtk_widget_set_tooltip_text(app->server_addr, addr);
         g_free(ip);
         have_stats = ctrl_stats(app->ctrl, &stats);
     } else {
@@ -569,7 +576,8 @@ static void on_toggle_share(GtkButton *btn, gpointer data)
     (void)btn;
     App *app = data;
     CtrlState st = ctrl_state(app->ctrl);
-    if (st == CTRL_RUNNING || st == CTRL_STARTING) {
+    if (st == CTRL_RUNNING || st == CTRL_STARTING ||
+        (st == CTRL_ERROR && ctrl_pid(app->ctrl) > 0)) {
         ctrl_stop(app->ctrl);
     } else {
         read_fields(app);
@@ -695,7 +703,8 @@ static void tray_menu_toggle(GtkMenuItem *item, gpointer data)
     (void)item;
     App *app = data;
     CtrlState st = ctrl_state(app->ctrl);
-    if (st == CTRL_RUNNING || st == CTRL_STARTING) {
+    if (st == CTRL_RUNNING || st == CTRL_STARTING ||
+        (st == CTRL_ERROR && ctrl_pid(app->ctrl) > 0)) {
         ctrl_stop(app->ctrl);
     } else {
         read_fields(app);
@@ -1061,9 +1070,11 @@ GtkWidget *ui_build_window(App *app)
     app->server_state =
         gtk_label_new(wozt_ui_tr(app->std, "Stopped"));
     ellipsize_value(app->server_state);
+    gtk_label_set_max_width_chars(GTK_LABEL(app->server_state), 30);
     gtk_box_pack_start(GTK_BOX(state_row), app->server_state, FALSE, FALSE, 0);
     app->server_addr = gtk_label_new("—");
     ellipsize_value(app->server_addr);
+    gtk_label_set_max_width_chars(GTK_LABEL(app->server_addr), 21);
     gtk_style_context_add_class(gtk_widget_get_style_context(app->server_addr),
                                 "wozt-muted");
     gtk_box_pack_end(GTK_BOX(state_row), app->server_addr, FALSE, FALSE, 0);
@@ -1072,6 +1083,7 @@ GtkWidget *ui_build_window(App *app)
     GtkWidget *cli_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
     app->server_clients = gtk_label_new("—");
     ellipsize_value(app->server_clients);
+    gtk_label_set_max_width_chars(GTK_LABEL(app->server_clients), 10);
     gtk_box_pack_start(GTK_BOX(cli_row), app->server_clients, FALSE, FALSE, 0);
     GtkWidget *cli_lab = gtk_label_new(wozt_ui_tr(app->std, "clients"));
     gtk_style_context_add_class(gtk_widget_get_style_context(cli_lab),
@@ -1082,6 +1094,7 @@ GtkWidget *ui_build_window(App *app)
     GtkWidget *xf_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
     app->server_xfer = gtk_label_new("—");
     ellipsize_value(app->server_xfer);
+    gtk_label_set_max_width_chars(GTK_LABEL(app->server_xfer), 12);
     gtk_box_pack_start(GTK_BOX(xf_row), app->server_xfer, FALSE, FALSE, 0);
     GtkWidget *xf_lab = gtk_label_new(wozt_ui_tr(app->std, "transferred"));
     gtk_style_context_add_class(gtk_widget_get_style_context(xf_lab),

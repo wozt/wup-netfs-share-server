@@ -449,8 +449,10 @@ int main(int argc, char **argv)
     ui_apply_saved_config(app);
     push_config(app);
 
-    /* autostart the share when a folder is configured */
-    if (app->share_dir && *app->share_dir && app->autostart) {
+    /* autostart the share when a folder is configured (skipped under
+     * --self-test so geometry checks are deterministic regardless of the
+     * user's saved autostart preference) */
+    if (!self_test && app->share_dir && *app->share_dir && app->autostart) {
         GError *err = NULL;
         ctrl_start(app->ctrl, &err);
         if (err) g_error_free(err);
